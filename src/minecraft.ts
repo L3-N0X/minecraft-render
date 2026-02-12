@@ -23,7 +23,13 @@ export class Minecraft {
   async getBlockNameList(): Promise<string[]> {
     return (await this.jar.entries('assets/minecraft/models/block'))
       .filter(entry => entry.name.endsWith(".json"))
-      .map(entry => entry.name.slice('assets/minecraft/models/block/'.length, -('.json'.length)));
+      .map(entry => entry.name.slice('assets/minecraft/models/block/'.length, -('.json'.length)))
+      .filter(name => {
+        if (name.includes("_shelf") && !name.endsWith("_shelf_inventory")) {
+          return false;
+        }
+        return true;
+      });
   }
 
   async getBlockList(): Promise<BlockModel[]> {

@@ -18,6 +18,7 @@ export interface Rotation {
     angle?: number;
     axis?: string;
     origin?: Vector;
+    rescale?: boolean;
 }
 
 export type BlockFaces = "north" | "south" | "east" | "west" | "up" | "down";
@@ -49,6 +50,7 @@ export interface Element {
     from?: Vector;
     to?: Vector;
     rotation?: Rotation;
+    shade?: boolean;
     faces?: {
         [key in BlockFaces]?: Face;
     };
@@ -61,6 +63,7 @@ export interface Face {
     texture: string;
     rotation?: number;
     cullface?: string;
+    tintindex?: number;
 }
 
 export interface Renderer {
@@ -90,4 +93,8 @@ export interface RendererOptions {
     verbose?: number;
     plane?: number;
     animation?: boolean;
+    ambientLight?: number;
+    useEmissive?: boolean;
+    disableShade?: boolean;
+    renderNoGui?: boolean;
 }

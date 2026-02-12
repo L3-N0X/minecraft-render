@@ -1,13 +1,20 @@
 import * as THREE from "three";
 import * as rawCanvas from "@napi-rs/canvas";
 import gl from "gl";
-import type { BlockModel, BlockSides, Element, Face, Renderer, RendererOptions } from "./utils/types.js";
+import type { BlockModel, BlockSides, Element, Face, Renderer, RendererOptions, Transform } from "./utils/types.js";
 import type { Minecraft } from "./minecraft.js";
 import { distance, invert, mul, size } from "./utils/vector-math.js";
 import { Logger } from "./utils/logger.js";
 import { makeAnimatedPNG } from "./utils/apng.js";
 
 const MATERIAL_FACE_ORDER = ["east", "west", "up", "down", "south", "north"] as const;
+const TRANSPARENT_MATERIAL = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, alphaTest: 0.1 });
+
+const DEFAULT_GUI: Transform = {
+    rotation: [30, 225, 0],
+    translation: [0, 0, 0],
+    scale: [0.625, 0.625, 0.625],
+};
 
 export async function prepareRenderer({
     width = 1000,
@@ -15,6 +22,8 @@ export async function prepareRenderer({
     distance = 20,
     plane = 0,
     animation = true,
+    ambientLight = 0.0,
+    renderNoGui = false,
 }: RendererOptions): Promise<Renderer> {
     const scene = new THREE.Scene();
     const context = gl(width, height);
@@ -39,9 +48,17 @@ export async function prepareRenderer({
     const aspect = width / height;
     const camera = new THREE.OrthographicCamera(-distance * aspect, distance * aspect, distance, -distance, 0.01, 20000);
 
-    const light = new THREE.DirectionalLight(0xffffff, 1.2);
-    light.position.set(-15, 30, -25); // cube directions x => negative:bottom right, y => positive:top, z => negative:bottom left
-    scene.add(light);
+    const mainLight = new THREE.DirectionalLight(0xffffff, 1.0);
+    mainLight.name = "main_light";
+    scene.add(mainLight);
+
+    const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
+    fillLight.name = "fill_light";
+    scene.add(fillLight);
+
+    if (ambientLight > 0) {
+        scene.add(new THREE.AmbientLight(0xffffff, ambientLight));
+    }
 
     Logger.trace(() => `Light added to scene`);
 
@@ -68,7 +85,7 @@ export async function prepareRenderer({
         textureCache: {},
         animatedCache: {},
         canvasContext: canvas.getContext("2d"),
-        options: { width, height, distance, plane, animation },
+        options: { width, height, distance, plane, animation, renderNoGui },
     };
 }
 
@@ -82,11 +99,33 @@ export async function destroyRenderer(renderer: Renderer) {
     Logger.debug(() => `Renderer destroyed`);
 }
 
+function getDefaultUV(element: Element, direction: string): [number, number, number, number] {
+    const from = element.from!;
+    const to = element.to!;
+
+    switch (direction) {
+        case "north":
+            return [16 - to[0], 16 - to[1], 16 - from[0], 16 - from[1]];
+        case "south":
+            return [from[0], 16 - to[1], to[0], 16 - from[1]];
+        case "west":
+            return [from[2], 16 - to[1], to[2], 16 - from[1]];
+        case "east":
+            return [16 - to[2], 16 - to[1], 16 - from[2], 16 - from[1]];
+        case "up":
+            return [from[0], 16 - to[2], to[0], 16 - from[2]];
+        case "down":
+            return [from[0], from[2], to[0], to[2]];
+        default:
+            return [0, 0, 16, 16];
+    }
+}
+
 export async function render(minecraft: Minecraft, block: BlockModel): Promise<BlockModel & { buffer: Buffer; skip?: string }> {
     const { context, canvasContext, canvas, renderer, scene, camera, options } = minecraft.getRenderer()!;
     const resultBlock: BlockModel & { buffer: Buffer; skip?: string } = block as any;
 
-    const gui = block.display?.gui;
+    const gui = block.display?.gui || (options.renderNoGui ? DEFAULT_GUI : undefined);
 
     if (!gui || !block.elements || !block.textures) {
         resultBlock.skip = !gui ? "no gui" : !block.elements ? "no element" : "no texture";
@@ -122,12 +161,29 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
 
         for (const element of block.elements!) {
             Logger.trace(() => `Element[${i}] started rendering`);
-            element.calculatedSize = size(element.from!, element.to!);
+            const calculatedSize = size(element.from!, element.to!);
+            const finalSize = calculatedSize.map((s) => Math.max(s, 0.1)) as [number, number, number];
 
-            Logger.trace(() => `Element[${i}] geometry = ${element.calculatedSize!.join(",")}`);
+            if (element.rotation?.rescale) {
+                const angle = Math.abs(element.rotation.angle! * THREE.MathUtils.DEG2RAD);
+                const scale = 1 / Math.cos(angle);
+                if (element.rotation.axis == "y") {
+                    finalSize[0] *= scale;
+                    finalSize[2] *= scale;
+                } else if (element.rotation.axis == "x") {
+                    finalSize[1] *= scale;
+                    finalSize[2] *= scale;
+                } else if (element.rotation.axis == "z") {
+                    finalSize[0] *= scale;
+                    finalSize[1] *= scale;
+                }
+            }
 
-            const geometry = new THREE.BoxGeometry(...element.calculatedSize, 1, 1, 1);
-            const cube = new THREE.Mesh(geometry, await constructBlockMaterial(minecraft, block, element));
+            element.calculatedSize = finalSize;
+
+            const geometry = new THREE.BoxGeometry(...finalSize, 1, 1, 1);
+            const materials = await constructBlockMaterial(minecraft, block, element);
+            const cube = new THREE.Mesh(geometry, materials);
 
             cube.position.set(0, 0, 0);
             cube.position.add(new THREE.Vector3(...element.from!));
@@ -138,16 +194,19 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
             Logger.trace(() => `Element[${i}] position set to ${cube.position.toArray().join(",")}`);
 
             if (element.rotation) {
-                const origin = mul(element.rotation.origin!, -0.0625);
-                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...invert(origin)));
+                const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
+                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...invert(origin.toArray() as any)));
 
+                const angle = -element.rotation.angle! * THREE.MathUtils.DEG2RAD;
                 if (element.rotation.axis == "y") {
-                    cube.applyMatrix4(new THREE.Matrix4().makeRotationY(THREE.MathUtils.DEG2RAD * element.rotation.angle!));
+                    cube.applyMatrix4(new THREE.Matrix4().makeRotationY(angle));
                 } else if (element.rotation.axis == "x") {
-                    cube.applyMatrix4(new THREE.Matrix4().makeRotationX(THREE.MathUtils.DEG2RAD * element.rotation.angle!));
+                    cube.applyMatrix4(new THREE.Matrix4().makeRotationX(angle));
+                } else if (element.rotation.axis == "z") {
+                    cube.applyMatrix4(new THREE.Matrix4().makeRotationZ(angle));
                 }
 
-                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...origin));
+                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...origin.toArray()));
                 cube.updateMatrix();
 
                 Logger.trace(() => `Element[${i}] rotation applied`);
@@ -159,14 +218,49 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
             clean.push(cube);
         }
 
-        const rotation = new THREE.Vector3(...gui.rotation).add(new THREE.Vector3(195, -90, -45));
-        camera.position.set(
-            ...(rotation.toArray().map((x) => Math.sin(x * THREE.MathUtils.DEG2RAD) * 16) as [number, number, number]),
-        );
+        const rx = gui.rotation[0] * THREE.MathUtils.DEG2RAD;
+
+        let guiRotationY = gui.rotation[1];
+        if (
+            block.blockName?.endsWith("_stairs") ||
+            block.parents?.includes("block/stairs") ||
+            block.parents?.includes("minecraft:block/stairs")
+        ) {
+            guiRotationY += 180;
+        }
+
+        const ry = (guiRotationY + 270 + (block.gui_light === "front" ? 0 : 0)) * THREE.MathUtils.DEG2RAD;
+
+        const hDist = options.distance! * Math.cos(rx);
+        camera.position.set(hDist * Math.sin(ry), options.distance! * Math.sin(rx), hDist * Math.cos(ry));
+
         camera.lookAt(0, 0, 0);
         camera.position.add(new THREE.Vector3(...gui.translation));
         camera.updateMatrix();
         camera.updateProjectionMatrix();
+
+        const mainLight = scene.getObjectByName("main_light") as THREE.DirectionalLight;
+        const fillLight = scene.getObjectByName("fill_light") as THREE.DirectionalLight;
+        if (mainLight && fillLight) {
+            if (block.gui_light === "front") {
+                mainLight.position.copy(camera.position);
+                mainLight.intensity = 1.2;
+                fillLight.intensity = 0;
+            } else {
+                const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+                const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+                const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
+
+                // Main light: top-left relative to camera
+                mainLight.intensity = 1.2;
+                mainLight.position.copy(camera.position).add(right.clone().multiplyScalar(-5)).add(up.clone().multiplyScalar(8));
+                // .add(forward.clone().multiplyScalar(-15));
+
+                // Fill light: top-right relative to camera to hit other sides
+                fillLight.intensity = 0.0;
+                fillLight.position.copy(camera.position).add(right.clone().multiplyScalar(20)).add(up.clone().multiplyScalar(10));
+            }
+        }
 
         Logger.trace(() => `Camera position set ${camera.position.toArray().join(",")}`);
 
@@ -200,17 +294,16 @@ async function constructTextureMaterial(
     element: Element,
     direction: string,
 ) {
-    const cache = minecraft.getRenderer().textureCache;
-    const animatedCache = minecraft.getRenderer().animatedCache;
+    const { textureCache, animatedCache, options } = minecraft.getRenderer()!;
 
     let image;
     try {
-        if (cache[path]) {
-            image = cache[path];
+        if (textureCache[path]) {
+            image = textureCache[path];
         } else {
             const textureFile = await minecraft.getTextureFile(path);
             image = await rawCanvas.loadImage(textureFile);
-            cache[path] = image;
+            textureCache[path] = image;
         }
     } catch (e) {
         Logger.warn(() => `Failed to load texture ${path}: ${e}`);
@@ -222,7 +315,7 @@ async function constructTextureMaterial(
         mCtx.fillRect(0, 0, 8, 8);
         mCtx.fillRect(8, 8, 8, 8);
         image = missingCanvas;
-        cache[path] = image as any;
+        textureCache[path] = image as any;
     }
 
     const animationMeta = animatedCache[path]
@@ -259,9 +352,26 @@ async function constructTextureMaterial(
         Logger.trace(() => `Face[${direction}] rotation applied`);
     }
 
-    const uv = face.uv ?? [0, 0, width, height];
+    const rawUv = face.uv ?? getDefaultUV(element, direction);
+    const uv = [(rawUv[0] / 16) * width, (rawUv[1] / 16) * height, (rawUv[2] / 16) * width, (rawUv[3] / 16) * height];
 
-    ctx.drawImage(image, uv[0], uv[1] + frame * height, uv[2] - uv[0], uv[3] - uv[1], 0, 0, width, height);
+    const sX = Math.min(uv[0], uv[2]);
+    const sY = Math.min(uv[1], uv[3]) + frame * height;
+    const sW = Math.abs(uv[2] - uv[0]);
+    const sH = Math.abs(uv[3] - uv[1]);
+
+    const flipX = uv[0] > uv[2];
+    const flipY = uv[1] > uv[3];
+
+    if (flipX || flipY) {
+        ctx.save();
+        ctx.translate(flipX ? width : 0, flipY ? height : 0);
+        ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+        ctx.drawImage(image, sX, sY, sW, sH, 0, 0, width, height);
+        ctx.restore();
+    } else {
+        ctx.drawImage(image, sX, sY, sW, sH, 0, 0, width, height);
+    }
 
     Logger.trace(() => `Face[${direction}] uv applied`);
 
@@ -269,9 +379,12 @@ async function constructTextureMaterial(
     const texture = new THREE.DataTexture(new Uint8Array(imageData.data), width, height, THREE.RGBAFormat);
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
+    texture.flipY = true;
     texture.needsUpdate = true;
 
     Logger.trace(() => `Face[${direction}] texture is ready`);
+
+    const useShade = options.disableShade ? false : (element.shade ?? true);
 
     return new THREE.MeshStandardMaterial({
         map: texture,
@@ -279,8 +392,10 @@ async function constructTextureMaterial(
         transparent: true,
         roughness: 1,
         metalness: 0,
-        emissive: 1,
-        alphaTest: 0.1,
+        emissive: options.useEmissive && !useShade ? 0xffffff : 0x000000,
+        emissiveIntensity: options.useEmissive && !useShade ? 1 : 0,
+        alphaTest: 0.05,
+        side: THREE.FrontSide,
     });
 }
 
@@ -303,17 +418,17 @@ async function decodeFace(
     block: BlockModel,
     element: Element,
     minecraft: Minecraft,
-): Promise<THREE.Material | null> {
+): Promise<THREE.Material> {
     if (!face) {
         Logger.trace(() => `Face[${direction}] doesn't exist`);
-        return null;
+        return TRANSPARENT_MATERIAL;
     }
 
     const decodedTexture = decodeTexture(face.texture, block);
 
     if (!decodedTexture) {
         Logger.debug(() => `Face[${direction}] exist but texture couldn't be decoded! texture=${face.texture}`);
-        return null;
+        return TRANSPARENT_MATERIAL;
     }
 
     return await constructTextureMaterial(minecraft, block, decodedTexture!, face!, element, direction);

@@ -34,12 +34,18 @@ Options:
   -p, --plane                debugging plane and axis (default: 0)
   -A, --no-animation         disables apng generation
   -f, --filter <regex>       regex pattern to filter blocks by name
+  -a, --ambient [intensity]  ambient light intensity (0-1) (default: 0)
+  -e, --emissive             enable emissive for non-shaded elements
+  -S, --no-shade             disable shading for all elements
   -V, --version              output the version number
   -h, --help                 display help for command
 ```
 
+To render all blocks and items from a jar file, simply omit the `--filter` option:
+
 ```sh
 npx minecraft-render minecraft-version.1.17.1.jar output-folder/
+```
 
 
 ...
