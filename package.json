@@ -1,52 +1,52 @@
 {
-  "name": "minecraft-render",
-  "version": "1.2.0",
-  "description": "Minecraft gui block/item renderer",
-  "main": "dist/index.js",
-  "types": "dist/index.d.ts",
-  "type": "module",
-  "scripts": {
-    "build": "tsc",
-    "test": "nole ./src/**/*.test.ts",
-    "prepare": "npm run build"
-  },
-  "bin": {
-    "minecraft-render": "./bin/minecraft-render.js"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/co3moz/minecraft-render.git"
-  },
-  "bugs": {
-    "url": "https://github.com/co3moz/minecraft-render/issues"
-  },
-  "homepage": "https://github.com/co3moz/minecraft-render#readme",
-  "keywords": [
-    "minecraft",
-    "render",
-    "block",
-    "item"
-  ],
-  "author": "co3moz",
-  "license": "MIT",
-  "dependencies": {
-    "canvas": "^2.10.2",
-    "commander": "^9.4.1",
-    "crc": "^4.1.1",
-    "gl": "^6.0.1",
-    "lodash": "^4.17.21",
-    "node-stream-zip": "^1.15.0",
-    "three": "^0.146.0"
-  },
-  "devDependencies": {
-    "@types/crc": "^3.8.0",
-    "@types/gl": "^6.0.2",
-    "@types/lodash": "^4.14.189",
-    "@types/node-fetch": "^2.6.2",
-    "@types/three": "^0.146.0",
-    "mkdirp": "^1.0.4",
-    "node-fetch": "^3.3.0",
-    "nole": "^2.2.1",
-    "typescript": "^4.9.3"
-  }
+    "name": "minecraft-render",
+    "version": "1.2.0",
+    "description": "Minecraft gui block/item renderer",
+    "main": "dist/index.js",
+    "types": "dist/index.d.ts",
+    "type": "module",
+    "scripts": {
+        "build": "tsc",
+        "test": "nole ./src/**/*.test.ts",
+        "prepare": "npm run build"
+    },
+    "bin": {
+        "minecraft-render": "./bin/minecraft-render.js"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/co3moz/minecraft-render.git"
+    },
+    "bugs": {
+        "url": "https://github.com/co3moz/minecraft-render/issues"
+    },
+    "homepage": "https://github.com/co3moz/minecraft-render#readme",
+    "keywords": [
+        "minecraft",
+        "render",
+        "block",
+        "item"
+    ],
+    "author": "co3moz",
+    "license": "MIT",
+    "dependencies": {
+        "@napi-rs/canvas": "^0.1.91",
+        "commander": "^9.4.1",
+        "crc": "^4.1.1",
+        "gl": "^8.1.6",
+        "lodash": "^4.17.21",
+        "node-stream-zip": "^1.15.0",
+        "three": "^0.146.0"
+    },
+    "devDependencies": {
+        "@types/crc": "^3.8.0",
+        "@types/gl": "^6.0.2",
+        "@types/lodash": "^4.14.189",
+        "@types/node-fetch": "^2.6.2",
+        "@types/three": "^0.146.0",
+        "mkdirp": "^1.0.4",
+        "node-fetch": "^3.3.0",
+        "nole": "^2.2.1",
+        "typescript": "^5.9.3"
+    }
 }
