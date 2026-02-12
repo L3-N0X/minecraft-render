@@ -195,18 +195,22 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
 
             if (element.rotation) {
                 const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
-                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...invert(origin.toArray() as any)));
-
                 const angle = -element.rotation.angle! * THREE.MathUtils.DEG2RAD;
+
+                cube.position.sub(origin);
+
                 if (element.rotation.axis == "y") {
-                    cube.applyMatrix4(new THREE.Matrix4().makeRotationY(angle));
+                    cube.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+                    cube.rotateY(angle);
                 } else if (element.rotation.axis == "x") {
-                    cube.applyMatrix4(new THREE.Matrix4().makeRotationX(angle));
+                    cube.position.applyAxisAngle(new THREE.Vector3(1, 0, 0), angle);
+                    cube.rotateX(angle);
                 } else if (element.rotation.axis == "z") {
-                    cube.applyMatrix4(new THREE.Matrix4().makeRotationZ(angle));
+                    cube.position.applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
+                    cube.rotateZ(angle);
                 }
 
-                cube.applyMatrix4(new THREE.Matrix4().makeTranslation(...origin.toArray()));
+                cube.position.add(origin);
                 cube.updateMatrix();
 
                 Logger.trace(() => `Element[${i}] rotation applied`);
