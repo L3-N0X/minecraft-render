@@ -36,6 +36,42 @@ export class Minecraft {
             });
     }
 
+    async getItemNameList(): Promise<string[]> {
+        return (await this.jar.entries("assets/minecraft/items"))
+            .filter((entry) => entry.name.endsWith(".json"))
+            .map((entry) => entry.name.slice("assets/minecraft/items/".length, -".json".length));
+    }
+
+    async getItemBlockList(): Promise<BlockModel[]> {
+        const items = await this.getItemNameList();
+        const models: BlockModel[] = [];
+
+        for (const item of items) {
+            try {
+                const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
+
+                if (itemDefinition.model && itemDefinition.model.type === "minecraft:model" && itemDefinition.model.model) {
+                    let modelPath = itemDefinition.model.model;
+
+                    if (modelPath.startsWith("minecraft:")) {
+                        modelPath = modelPath.substring("minecraft:".length);
+                    }
+
+                    if (modelPath.startsWith("block/")) {
+                        // It is a block model!
+                        const model = await this.getModel(modelPath);
+                        model.blockName = item; // Override the name so it saves as the item name
+                        models.push(model);
+                    }
+                }
+            } catch (e) {
+                // Ignore errors (missing files etc)
+            }
+        }
+
+        return models;
+    }
+
     async getBlockList(): Promise<BlockModel[]> {
         return await Promise.all((await this.getBlockNameList()).map((block) => this.getModel(block)));
     }

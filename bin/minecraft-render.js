@@ -29,12 +29,13 @@ async function Main() {
     Logger.level = options.verbose;
 
     const minecraft = Minecraft.open(path.resolve(program.args[0]));
-    const blocks = filterByRegex(options.filter, await minecraft.getBlockList());
+    const blocks = filterByRegex(options.filter, await minecraft.getItemBlockList());
 
     let i = 0;
     const folder = path.resolve(program.args[1] || "output");
+    const blocksFolder = path.join(folder, "blocks");
 
-    await mkdirp(folder);
+    await mkdirp(blocksFolder);
 
     const padSize = Math.ceil(Math.log10(blocks.length));
     const totalBlocks = blocks.length.toString().padStart(padSize, "0");
@@ -55,7 +56,7 @@ async function Main() {
         const j = (++i).toString().padStart(padSize, "0");
 
         if (options.debugModels) {
-            const modelPath = path.join(folder, block.blockName + ".json");
+            const modelPath = path.join(blocksFolder, block.blockName + ".json");
             await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
         }
 
@@ -64,7 +65,7 @@ async function Main() {
             continue;
         }
 
-        const filePath = path.join(folder, block.blockName + ".png");
+        const filePath = path.join(blocksFolder, block.blockName + ".png");
         await fs.promises.writeFile(filePath, block.buffer);
 
         console.log(`[${j} / ${totalBlocks}] ${block.blockName} rendered to ${filePath}`);
