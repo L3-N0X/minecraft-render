@@ -195,7 +195,7 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
 
             if (element.rotation) {
                 const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
-                const angle = -element.rotation.angle! * THREE.MathUtils.DEG2RAD;
+                const angle = element.rotation.angle! * THREE.MathUtils.DEG2RAD;
 
                 cube.position.sub(origin);
 
@@ -343,19 +343,6 @@ async function constructTextureMaterial(
         }
     }
 
-    const canvas = rawCanvas.createCanvas(width, height);
-    const ctx = canvas.getContext("2d");
-
-    ctx.imageSmoothingEnabled = false;
-
-    if (face.rotation) {
-        ctx.translate(width / 2, height / 2);
-        ctx.rotate(face.rotation * THREE.MathUtils.DEG2RAD);
-        ctx.translate(-width / 2, -height / 2);
-
-        Logger.trace(() => `Face[${direction}] rotation applied`);
-    }
-
     const rawUv = face.uv ?? getDefaultUV(element, direction);
     const uv = [(rawUv[0] / 16) * width, (rawUv[1] / 16) * height, (rawUv[2] / 16) * width, (rawUv[3] / 16) * height];
 
@@ -364,26 +351,83 @@ async function constructTextureMaterial(
     const sW = Math.abs(uv[2] - uv[0]);
     const sH = Math.abs(uv[3] - uv[1]);
 
-    const flipX = uv[0] > uv[2];
+    // Canvas size should be consistent with the source UV size to avoid stretching/tiling artifacts
+    // when using part of a texture on a smaller face (e.g. pressure plates).
+    // However, for correct rotation handling, we might need a square canvas or handle aspect ratios carefully.
+    // If we simply use sW/sH for canvas size, the texture is just that part.
+    // But THREE.js maps the geometry UVs (0..1) to this texture.
+    //
+    // If we use the full texture size (width/height), but draw a small portion stretched to it (drawImage(..., 0, 0, width, height)),
+    // it effectively zooms in on that portion.
+    //
+    // The issue described (duplication of pixel rows) happens when `drawImage` scales the source region (sW, sH)
+    // to the destination (width, height). If sW != width, interpolation or repeating happens.
+    // Since we are creating a specific texture for THIS face, we should probably create it at the size of the UV crop,
+    // so no scaling happens during the canvas draw.
+
+    const rotated90 = face.rotation === 90 || face.rotation === 270;
+    const canvasW = Math.ceil(rotated90 ? sH : sW);
+    const canvasH = Math.ceil(rotated90 ? sW : sH);
+
+    if (canvasW <= 0 || canvasH <= 0) {
+        return TRANSPARENT_MATERIAL;
+    }
+
+    const canvas = rawCanvas.createCanvas(canvasW, canvasH);
+    const ctx = canvas.getContext("2d");
+
+    ctx.imageSmoothingEnabled = false;
+
+    // Move to center of the new canvas to perform rotation
+    ctx.translate(canvasW / 2, canvasH / 2);
+
+    if (face.rotation) {
+        ctx.rotate(face.rotation * THREE.MathUtils.DEG2RAD);
+        Logger.trace(() => `Face[${direction}] rotation applied`);
+    }
+
+    // After rotation, we are in the coordinate system of the source image (sort of).
+    // We need to draw the image centered at (0,0) in this rotated space.
+    // The source image has dimensions sW, sH.
+    // So we draw at -sW/2, -sH/2.
+    //
+    // TODO: Fix flipping for button, fence and other partial blocks, walls are correct though. Maybe the logic with full face does not work because walls and fences use full painted textures with smaller uv
+
+    let flipX = uv[0] > uv[2];
     const flipY = uv[1] > uv[3];
 
-    if (flipX || flipY) {
-        ctx.save();
-        ctx.translate(flipX ? width : 0, flipY ? height : 0);
-        ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
-        ctx.drawImage(image, sX, sY, sW, sH, 0, 0, width, height);
-        ctx.restore();
-    } else {
-        ctx.drawImage(image, sX, sY, sW, sH, 0, 0, width, height);
+    const isFullFace = sW === width && sH === height;
+    const isWeirdBlock = block.blockName && /wall|pickle|pressure_plate|fence_inventory/.test(block.blockName);
+    const needsFix = (direction === "up" || direction === "down") && !isFullFace && isWeirdBlock;
+
+    // Apply horizontal flip for partial blocks on top/bottom faces
+    if (needsFix) {
+        flipX = !flipX;
     }
+
+    // Apply flips locally if needed.
+    // Note: flips in Minecraft UV usually mean flipping the source lookup.
+    // If we simply scale the context, it works relative to the drawing origin.
+    ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+
+    // Draw the image centered
+    ctx.drawImage(image, sX, sY, sW, sH, -sW / 2, -sH / 2, sW, sH);
 
     Logger.trace(() => `Face[${direction}] uv applied`);
 
-    const imageData = ctx.getImageData(0, 0, width, height);
-    const texture = new THREE.DataTexture(new Uint8Array(imageData.data), width, height, THREE.RGBAFormat);
+    const imageData = ctx.getImageData(0, 0, canvasW, canvasH);
+    const texture = new THREE.DataTexture(new Uint8Array(imageData.data), canvasW, canvasH, THREE.RGBAFormat);
     texture.magFilter = THREE.NearestFilter;
     texture.minFilter = THREE.NearestFilter;
-    texture.flipY = true;
+
+    // Only flip Y if it's a side face or if it's a top/bottom face that covers the full block.
+    // Smaller parts (walls, sea pickles) seem to need flipY=false for up/down.
+    if (needsFix) {
+        texture.flipY = false;
+    } else {
+        texture.flipY = true;
+    }
+
     texture.needsUpdate = true;
 
     Logger.trace(() => `Face[${direction}] texture is ready`);
