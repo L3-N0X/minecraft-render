@@ -248,7 +248,7 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
         if (mainLight && fillLight) {
             if (block.gui_light === "front") {
                 mainLight.position.copy(camera.position);
-                mainLight.intensity = 1.2;
+                mainLight.intensity = 1.0;
                 fillLight.intensity = 0;
             } else {
                 const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
@@ -256,7 +256,7 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
                 const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
 
                 // Main light: top-left relative to camera
-                mainLight.intensity = 1.2;
+                mainLight.intensity = 1.0;
                 mainLight.position.copy(camera.position).add(right.clone().multiplyScalar(-5)).add(up.clone().multiplyScalar(8));
                 // .add(forward.clone().multiplyScalar(-15));
 
