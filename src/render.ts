@@ -148,7 +148,8 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
 
     Logger.trace(() => `Started rendering ${resultBlock.blockName}`);
 
-    camera.zoom = 1.0 / distance(gui.scale);
+    const scale = gui.scale ? gui.scale[0] : 0.625;
+    camera.zoom = scale;
 
     Logger.trace(() => `Camera zoom = ${camera.zoom}`);
 
@@ -253,7 +254,10 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
         camera.position.set(hDist * Math.sin(ry), options.distance! * Math.sin(rx), hDist * Math.cos(ry));
 
         camera.lookAt(0, 0, 0);
-        camera.position.add(new THREE.Vector3(...gui.translation));
+        const translation = gui.translation || [0, 0, 0];
+        camera.translateX(-translation[0]);
+        camera.translateY(-translation[1]);
+        camera.translateZ(-translation[2]);
         camera.updateMatrix();
         camera.updateProjectionMatrix();
 
