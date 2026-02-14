@@ -61,6 +61,11 @@ export class Minecraft {
                         // It is a block model!
                         const model = await this.getModel(modelPath);
                         model.blockName = item; // Override the name so it saves as the item name
+
+                        if (itemDefinition.model.tints) {
+                            model.tints = itemDefinition.model.tints;
+                        }
+
                         models.push(model);
                     }
                 }

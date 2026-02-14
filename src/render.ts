@@ -48,17 +48,31 @@ export async function prepareRenderer({
     const aspect = width / height;
     const camera = new THREE.OrthographicCamera(-distance * aspect, distance * aspect, distance, -distance, 0.01, 20000);
 
-    const mainLight = new THREE.DirectionalLight(0xffffff, 1.0);
-    mainLight.name = "main_light";
-    scene.add(mainLight);
+    scene.add(camera);
 
-    const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
-    fillLight.name = "fill_light";
-    scene.add(fillLight);
+    const rig = new THREE.Group();
+    rig.name = "light_rig";
+    camera.add(rig);
 
-    if (ambientLight > 0) {
-        scene.add(new THREE.AmbientLight(0xffffff, ambientLight));
-    }
+    // Key light (top-left-ish, slightly toward camera)
+    const key = new THREE.DirectionalLight(0xffffff, 1.0);
+    key.name = "key_light";
+    rig.add(key);
+    rig.add(key.target);
+
+    // Fill light (bottom-right-ish)
+    const fill = new THREE.DirectionalLight(0xffffff, 0.6);
+    fill.name = "fill_light";
+    rig.add(fill);
+    rig.add(fill.target);
+
+    // Set directions in CAMERA SPACE (distance doesn't matter much for directional)
+    const D = 10; // any reasonable distance
+    key.position.set(0.4, 1.0, 0.7).normalize().multiplyScalar(D);
+    key.target.position.set(0, 0, 0);
+
+    fill.position.set(-0.6, -0.2, 0.8).normalize().multiplyScalar(D);
+    fill.target.position.set(0, 0, 0);
 
     Logger.trace(() => `Light added to scene`);
 
@@ -243,26 +257,37 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
         camera.updateMatrix();
         camera.updateProjectionMatrix();
 
-        const mainLight = scene.getObjectByName("main_light") as THREE.DirectionalLight;
-        const fillLight = scene.getObjectByName("fill_light") as THREE.DirectionalLight;
-        if (mainLight && fillLight) {
+        // We look for the rig inside the camera (since we attached it in prepareRenderer)
+        const rig = camera.children.find((c) => c.name === "light_rig");
+        if (rig) {
+            const key = rig.children.find((c) => c.name === "key_light") as THREE.DirectionalLight;
+            const fill = rig.children.find((c) => c.name === "fill_light") as THREE.DirectionalLight;
+
             if (block.gui_light === "front") {
-                mainLight.position.copy(camera.position);
-                mainLight.intensity = 1.0;
-                fillLight.intensity = 0;
+                // If "front", we want flat lighting from the camera's perspective.
+                // We'll set the key light to be effectively at the camera position (0,0,1 in camera space)
+                // and turn off fill so it doesn't look weird.
+                if (key) {
+                    key.position.set(0, 0, 1);
+                    key.intensity = 1.0;
+                }
+                if (fill) {
+                    fill.intensity = 0.0;
+                }
             } else {
-                const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
-                const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-                const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
-
-                // Main light: top-left relative to camera
-                mainLight.intensity = 1.0;
-                mainLight.position.copy(camera.position).add(right.clone().multiplyScalar(-5)).add(up.clone().multiplyScalar(8));
-                // .add(forward.clone().multiplyScalar(-15));
-
-                // Fill light: top-right relative to camera to hit other sides
-                fillLight.intensity = 0.0;
-                fillLight.position.copy(camera.position).add(right.clone().multiplyScalar(20)).add(up.clone().multiplyScalar(10));
+                // Restore "side" lighting defaults from prepareRenderer
+                // Key light (top-left-ish)
+                if (key) {
+                    const D = 10;
+                    key.position.set(0.6, 1.0, 0.7).normalize().multiplyScalar(D);
+                    key.intensity = 1.0;
+                }
+                // Fill light (bottom-right-ish)
+                if (fill) {
+                    const D = 10;
+                    fill.position.set(-0.6, -0.2, 0.2).normalize().multiplyScalar(D);
+                    fill.intensity = 0.6;
+                }
             }
         }
 
@@ -288,6 +313,57 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
     resultBlock.buffer = buffers.length == 1 ? buffers[0] : makeAnimatedPNG(buffers, () => ({ numerator: 1, denominator: 10 }));
 
     return resultBlock;
+}
+
+async function getTintColor(minecraft: Minecraft, block: BlockModel, face: Face): Promise<number> {
+    if (face.tintindex === undefined || face.tintindex === null) return 0xffffff;
+
+    const index = face.tintindex;
+    if (!block.tints || block.tints.length <= index) return 0xffffff;
+
+    const tint = block.tints[index];
+
+    if (tint.type === "minecraft:constant") {
+        const val = tint.value;
+        if (Array.isArray(val)) {
+            return (Math.floor(val[0] * 255) << 16) | (Math.floor(val[1] * 255) << 8) | Math.floor(val[2] * 255);
+        } else {
+            return val & 0xffffff;
+        }
+    } else if (tint.type === "minecraft:grass") {
+        const { textureCache } = minecraft.getRenderer()!;
+        const colormapPath = "colormap/grass";
+
+        let image = textureCache[colormapPath];
+        if (!image) {
+            try {
+                const buffer = await minecraft.getTextureFile(colormapPath);
+                image = await rawCanvas.loadImage(buffer);
+                textureCache[colormapPath] = image;
+            } catch (e) {
+                return 0xffffff;
+            }
+        }
+
+        const w = image.width;
+        const h = image.height;
+        const temp = tint.temperature;
+        const downfall = tint.downfall;
+
+        const adjustedDownfall = downfall * temp;
+
+        const x = Math.floor((1.0 - temp) * (w - 1));
+        const y = Math.floor((1.0 - adjustedDownfall) * (h - 1));
+
+        const canvas = rawCanvas.createCanvas(1, 1);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+        const data = ctx.getImageData(0, 0, 1, 1).data;
+
+        return (data[0] << 16) | (data[1] << 8) | data[2];
+    }
+
+    return 0xffffff;
 }
 
 async function constructTextureMaterial(
@@ -433,10 +509,11 @@ async function constructTextureMaterial(
     Logger.trace(() => `Face[${direction}] texture is ready`);
 
     const useShade = options.disableShade ? false : (element.shade ?? true);
+    const color = await getTintColor(minecraft, block, face);
 
     return new THREE.MeshStandardMaterial({
         map: texture,
-        color: 0xffffff,
+        color: color,
         transparent: true,
         roughness: 1,
         metalness: 0,
@@ -488,7 +565,16 @@ function decodeTexture(texture: string, block: BlockModel): string | null {
     if (!texture) return null;
     if (!texture.startsWith("#")) {
         if (block.textures && block.textures[texture as BlockSides]) {
-            const correctedTextureName = block.textures[texture as BlockSides]!;
+            let correctedTextureName = block.textures[texture as BlockSides];
+
+            if (!correctedTextureName) {
+                return null;
+            }
+
+            if (typeof correctedTextureName !== "string") {
+                correctedTextureName = correctedTextureName.sprite;
+            }
+
             Logger.debug(
                 () => `Texture "${texture}" found in textures, treating as variable resolved to "${correctedTextureName}"`,
             );
@@ -497,7 +583,19 @@ function decodeTexture(texture: string, block: BlockModel): string | null {
         return texture;
     }
 
-    const correctedTextureName = block.textures![texture.substring(1) as BlockSides]!;
+    if (!block.textures) {
+        return null;
+    }
+
+    let correctedTextureName = block.textures[texture.substring(1) as BlockSides];
+
+    if (!correctedTextureName) {
+        return null;
+    }
+
+    if (typeof correctedTextureName !== "string") {
+        correctedTextureName = correctedTextureName.sprite;
+    }
 
     Logger.trace(() => `Texture "${texture}" decoded to "${correctedTextureName}"`);
 

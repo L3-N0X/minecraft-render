@@ -32,7 +32,7 @@ export interface BlockModel {
 
     parent?: string;
     textures?: {
-        [key in BlockSides]?: string;
+        [key in BlockSides]?: string | { sprite: string };
     };
     gui_light?: "front" | "side";
     display?: {
@@ -43,6 +43,17 @@ export interface BlockModel {
         firstperson_righthand?: Transform;
         firstperson_lefthand?: Transform;
     };
+    tints?: (
+        | {
+              type: "minecraft:grass";
+              temperature: number;
+              downfall: number;
+          }
+        | {
+              type: "minecraft:constant";
+              value: number | [number, number, number];
+          }
+    )[];
     elements?: Element[];
 }
 
