@@ -19,7 +19,7 @@ const DEFAULT_GUI: Transform = {
 export async function prepareRenderer({
     width = 1000,
     height = 1000,
-    distance = 20,
+    distance = 20, // TODO: Distance setting does not work anymore
     plane = 0,
     animation = true,
     ambientLight = 0.0,
@@ -149,7 +149,9 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
     Logger.trace(() => `Started rendering ${resultBlock.blockName}`);
 
     const scale = gui.scale ? gui.scale[0] : 0.625;
-    camera.zoom = scale;
+    camera.zoom = (1 / distance(DEFAULT_GUI.scale)) * (scale / DEFAULT_GUI.scale[0]);
+
+    // Fix lectern, honey block,
 
     Logger.trace(() => `Camera zoom = ${camera.zoom}`);
 
@@ -170,12 +172,25 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
         Logger.trace(() => `Frame[${block.animationCurrentTick}] started`);
 
         const clean = [];
-        let i = 0;
+
+        // Calculate volumes for each element to determine render order
+        // Smaller volumes (inner cubes) should render first for proper transparency
+        const elementsWithVolume = block.elements!.map((element, index) => {
+            const from = element.from!;
+            const to = element.to!;
+            const volume = Math.abs((to[0] - from[0]) * (to[1] - from[1]) * (to[2] - from[2]));
+            return { element, index, volume };
+        });
+
+        // Sort by volume ascending (smallest first) to render inner objects before outer objects
+        // This is necessary for proper transparency rendering for blocks like slime_block and honey_block
+        elementsWithVolume.sort((a, b) => a.volume - b.volume);
 
         Logger.trace(() => `Element count = ${block.elements!.length}`);
 
-        for (const element of block.elements!) {
-            Logger.trace(() => `Element[${i}] started rendering`);
+        let renderOrder = 1;
+        for (const { element, index } of elementsWithVolume) {
+            Logger.trace(() => `Element[${index}] started rendering`);
             const calculatedSize = size(element.from!, element.to!);
             const finalSize = calculatedSize.map((s) => Math.max(s, 0.1)) as [number, number, number];
 
@@ -206,7 +221,7 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
             cube.position.multiplyScalar(0.5);
             cube.position.add(new THREE.Vector3(-8, -8, -8));
 
-            Logger.trace(() => `Element[${i}] position set to ${cube.position.toArray().join(",")}`);
+            Logger.trace(() => `Element[${index}] position set to ${cube.position.toArray().join(",")}`);
 
             if (element.rotation) {
                 const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
@@ -228,10 +243,10 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
                 cube.position.add(origin);
                 cube.updateMatrix();
 
-                Logger.trace(() => `Element[${i}] rotation applied`);
+                Logger.trace(() => `Element[${index}] rotation applied`);
             }
 
-            cube.renderOrder = ++i;
+            cube.renderOrder = renderOrder++;
 
             scene.add(cube);
             clean.push(cube);
