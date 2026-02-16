@@ -1,3 +1,4 @@
+import { model } from "crc/crcjam.js";
 import { destroyRenderer, prepareRenderer, render } from "./render.js";
 import { Jar } from "./utils/jar.js";
 import type { AnimationMeta, BlockModel, Renderer, RendererOptions } from "./utils/types.js";
@@ -50,8 +51,14 @@ export class Minecraft {
             try {
                 const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
 
-                if (itemDefinition.model && itemDefinition.model.type === "minecraft:model" && itemDefinition.model.model) {
+                if (itemDefinition.model) {
                     let modelPath = itemDefinition.model.model;
+                    let model_type = itemDefinition.model.type;
+                    if (model_type === "minecraft:select") {
+                        // This is either a block or item model which has multiple variants
+                        // We just use the fallback variant
+                        modelPath = itemDefinition.model.fallback.model;
+                    }
 
                     if (modelPath.startsWith("minecraft:")) {
                         modelPath = modelPath.substring("minecraft:".length);
@@ -65,7 +72,6 @@ export class Minecraft {
                         if (itemDefinition.model.tints) {
                             model.tints = itemDefinition.model.tints;
                         }
-
                         models.push(model);
                     }
                 }
