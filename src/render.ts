@@ -431,7 +431,6 @@ async function constructTextureMaterial(
     let frame = 0;
 
     if (animationMeta) {
-        // TODO: Consider custom frame times
         Logger.trace(() => `Face[${direction}] is animated!`);
 
         const frameCount = image.height / width;
@@ -490,8 +489,6 @@ async function constructTextureMaterial(
     // We need to draw the image centered at (0,0) in this rotated space.
     // The source image has dimensions sW, sH.
     // So we draw at -sW/2, -sH/2.
-    //
-    // TODO: Fix flipping for button, fence and other partial blocks, walls are correct though. Maybe the logic with full face does not work because walls and fences use full painted textures with smaller uv
 
     let flipX = uv[0] > uv[2];
     const flipY = uv[1] > uv[3];
