@@ -46,7 +46,6 @@ async function Main() {
         distance: parseInt(options.distance),
         plane: options.plane,
         animation: options.animation,
-        ambientLight: options.ambient,
         useEmissive: options.emissive,
         disableShade: !options.shade,
         renderNoGui: options.renderNoGui,

@@ -16,13 +16,49 @@ const DEFAULT_GUI: Transform = {
     scale: [0.625, 0.625, 0.625],
 };
 
+function updateLightRig(camera: THREE.Camera, guiLight: "side" | "front") {
+    const rig = camera.children.find((c) => c.name === "light_rig");
+    if (!rig) return;
+
+    const top = rig.children.find((c) => c.name === "top_light") as THREE.DirectionalLight;
+    const left = rig.children.find((c) => c.name === "left_light") as THREE.DirectionalLight;
+    const right = rig.children.find((c) => c.name === "right_light") as THREE.DirectionalLight;
+
+    const topIntensity = 0.75;
+    const leftIntensity = 0.35;
+    const rightIntensity = 0.0;
+    const D = 10;
+
+    if (guiLight === "front") {
+        if (top) {
+            top.position.set(-1, 2, 3).normalize().multiplyScalar(D);
+            top.intensity = topIntensity;
+        }
+        if (left) {
+            left.intensity = 0.0;
+        }
+    } else {
+        if (top) {
+            top.position.set(0, 1, 0).normalize().multiplyScalar(D);
+            top.intensity = topIntensity;
+        }
+        if (left) {
+            left.position.set(-1, 0, 0).normalize().multiplyScalar(D);
+            left.intensity = leftIntensity;
+        }
+        if (right) {
+            right.position.set(1, 1, 3).normalize().multiplyScalar(D);
+            right.intensity = rightIntensity;
+        }
+    }
+}
+
 export async function prepareRenderer({
     width = 1000,
     height = 1000,
-    distance = 20, // TODO: Distance setting does not work anymore
+    distance = 20,
     plane = 0,
     animation = true,
-    ambientLight = 0.0,
     renderNoGui = false,
 }: RendererOptions): Promise<Renderer> {
     const scene = new THREE.Scene();
@@ -54,25 +90,25 @@ export async function prepareRenderer({
     rig.name = "light_rig";
     camera.add(rig);
 
-    // Key light (top-left-ish, slightly toward camera)
-    const key = new THREE.DirectionalLight(0xffffff, 1.0);
-    key.name = "key_light";
-    rig.add(key);
-    rig.add(key.target);
+    const top = new THREE.DirectionalLight(0xffffff, 1.0);
+    top.name = "top_light";
+    rig.add(top);
+    rig.add(top.target);
 
-    // Fill light (bottom-right-ish)
-    const fill = new THREE.DirectionalLight(0xffffff, 0.6);
-    fill.name = "fill_light";
-    rig.add(fill);
-    rig.add(fill.target);
+    const left = new THREE.DirectionalLight(0xffffff, 0.6);
+    left.name = "left_light";
+    rig.add(left);
+    rig.add(left.target);
 
-    // Set directions in CAMERA SPACE (distance doesn't matter much for directional)
-    const D = 10; // any reasonable distance
-    key.position.set(0.4, 1.0, 0.7).normalize().multiplyScalar(D);
-    key.target.position.set(0, 0, 0);
+    const right = new THREE.DirectionalLight(0xffffff, 0.2);
+    right.name = "right_light";
+    rig.add(right);
+    rig.add(right.target);
 
-    fill.position.set(-0.6, -0.2, 0.8).normalize().multiplyScalar(D);
-    fill.target.position.set(0, 0, 0);
+    const amb = new THREE.AmbientLight(0xffffff, 0.4);
+    rig.add(amb);
+
+    updateLightRig(camera, "side");
 
     Logger.trace(() => `Light added to scene`);
 
@@ -277,38 +313,7 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
         camera.updateProjectionMatrix();
 
         // We look for the rig inside the camera (since we attached it in prepareRenderer)
-        const rig = camera.children.find((c) => c.name === "light_rig");
-        if (rig) {
-            const key = rig.children.find((c) => c.name === "key_light") as THREE.DirectionalLight;
-            const fill = rig.children.find((c) => c.name === "fill_light") as THREE.DirectionalLight;
-
-            if (block.gui_light === "front") {
-                // If "front", we want flat lighting from the camera's perspective.
-                // We'll set the key light to be effectively at the camera position (0,0,1 in camera space)
-                // and turn off fill so it doesn't look weird.
-                if (key) {
-                    key.position.set(0, 0, 1);
-                    key.intensity = 1.0;
-                }
-                if (fill) {
-                    fill.intensity = 0.0;
-                }
-            } else {
-                // Restore "side" lighting defaults from prepareRenderer
-                // Key light (top-left-ish)
-                if (key) {
-                    const D = 10;
-                    key.position.set(0.6, 1.0, 0.7).normalize().multiplyScalar(D);
-                    key.intensity = 1.0;
-                }
-                // Fill light (bottom-right-ish)
-                if (fill) {
-                    const D = 10;
-                    fill.position.set(-0.6, -0.2, 0.2).normalize().multiplyScalar(D);
-                    fill.intensity = 0.6;
-                }
-            }
-        }
+        updateLightRig(camera, block.gui_light as any);
 
         Logger.trace(() => `Camera position set ${camera.position.toArray().join(",")}`);
 

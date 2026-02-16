@@ -104,7 +104,6 @@ export interface RendererOptions {
     verbose?: number;
     plane?: number;
     animation?: boolean;
-    ambientLight?: number;
     useEmissive?: boolean;
     disableShade?: boolean;
     renderNoGui?: boolean;
