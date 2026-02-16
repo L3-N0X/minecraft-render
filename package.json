@@ -1,6 +1,6 @@
 {
     "name": "minecraft-render",
-    "version": "1.2.0",
+    "version": "2.0.0",
     "description": "Minecraft gui block/item renderer",
     "main": "dist/index.js",
     "types": "dist/index.d.ts",
