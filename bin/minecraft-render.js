@@ -57,9 +57,11 @@ async function Main() {
         await mkdirp(itemsFolder);
         await mkdirp(blocksFolder);
         await renderItemSprites(minecraft, itemsFolder, rendererOptions);
+        await renderSpecialItems(minecraft, itemsFolder, rendererOptions);
         await render3DModels(minecraft, blocksFolder, rendererOptions, "blocks");
     } else if (options.type === "items") {
         await renderItemSprites(minecraft, outputFolder, rendererOptions);
+        await renderSpecialItems(minecraft, outputFolder, rendererOptions);
     } else if (options.type === "blocks") {
         await render3DModels(minecraft, outputFolder, rendererOptions, "blocks");
     } else if (options.type === "item-blocks") {
@@ -113,6 +115,48 @@ async function renderItemSprites(minecraft, outputFolder, rendererOptions) {
     }
 
     console.log(`\nSprites: ${rendered} rendered, ${skipped} skipped.`);
+}
+
+// ---------------------------------------------------------------------------
+// Special Entity Item Rendering
+// ---------------------------------------------------------------------------
+
+async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
+    console.log("Loading special items list…");
+    const allModels = await minecraft.getSpecialItemList();
+    const models = filterByRegex(options.filter, allModels);
+
+    const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
+    const total = models.length.toString().padStart(padSize, "0");
+
+    console.log(`Rendering ${models.length} special item(s) → "${outputFolder}"\n`);
+
+    let i = 0;
+    let rendered = 0;
+    let skipped = 0;
+
+    for await (const block of minecraft.renderBlockEntities(models, rendererOptions)) {
+        const j = (++i).toString().padStart(padSize, "0");
+
+        if (options.debugModels) {
+            const modelPath = path.join(outputFolder, block.blockName + ".json");
+            await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
+        }
+
+        if (!block.buffer) {
+            console.log(`[${j} / ${total}] SKIP  ${block.blockName}  (${block.skip})`);
+            skipped++;
+            continue;
+        }
+
+        const filePath = path.join(outputFolder, block.blockName + ".png");
+        await fs.promises.writeFile(filePath, block.buffer);
+
+        console.log(`[${j} / ${total}] OK    ${block.blockName}`);
+        rendered++;
+    }
+
+    console.log(`\nSpecial items: ${rendered} rendered, ${skipped} skipped.`);
 }
 
 // ---------------------------------------------------------------------------

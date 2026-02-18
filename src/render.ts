@@ -454,7 +454,7 @@ async function getTintColor(minecraft: Minecraft, block: BlockModel, face: Face)
     return 0xffffff;
 }
 
-async function constructTextureMaterial(
+export async function constructTextureMaterial(
     minecraft: Minecraft,
     block: BlockModel,
     path: string,
@@ -687,7 +687,7 @@ export function decodeTexture(texture: string, block: BlockModel): string | null
     return decodeTexture(correctedTextureName, block);
 }
 
-function putImageData(
+export function putImageData(
     gl: WebGLRenderingContext,
     canvasContext: rawCanvas.CanvasRenderingContext2D,
     tempBuffer: Uint8Array,

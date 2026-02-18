@@ -84,6 +84,43 @@ export interface BlockModel {
           }
     )[];
     elements?: Element[];
+
+    // Block Entity extensions
+    specialType?: string; // e.g. "minecraft:bed", "minecraft:chest"
+    jemModel?: JemModel; // The parsed JEM model definition
+    resolvedTexture?: string; // The resolved texture path for the entity
+}
+
+export interface JemModel {
+    texture?: string;
+    textureSize: [number, number];
+    models: JemPart[];
+}
+
+export interface JemPart {
+    part: string;
+    id: string;
+    invertAxis?: string;
+    translate?: Vector;
+    rotate?: Vector;
+    mirror?: boolean;
+    boxes?: JemBox[];
+    submodels?: JemPart[];
+    animations?: any[];
+}
+
+export interface JemBox {
+    coordinates: [number, number, number, number, number, number]; // x, y, z, w, h, d
+    textureOffset?: [number, number]; // u, v
+    sizeAdd?: number;
+    mirror?: boolean;
+    // Per-face UV overrides (OptiFine/Bedrock style)
+    uvNorth?: [number, number, number, number];
+    uvEast?: [number, number, number, number];
+    uvSouth?: [number, number, number, number];
+    uvWest?: [number, number, number, number];
+    uvUp?: [number, number, number, number];
+    uvDown?: [number, number, number, number];
 }
 
 export interface Element {
