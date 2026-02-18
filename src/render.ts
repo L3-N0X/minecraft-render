@@ -16,6 +16,12 @@ const DEFAULT_GUI: Transform = {
     scale: [0.625, 0.625, 0.625],
 };
 
+const DEFAULT_ITEM_GUI: Transform = {
+    rotation: [0, 0, 0],
+    translation: [0, 0, 0],
+    scale: [1, 1, 1],
+};
+
 function updateLightRig(camera: THREE.Camera, guiLight: "side" | "front") {
     const rig = camera.children.find((c) => c.name === "light_rig");
     if (!rig) return;
@@ -175,9 +181,13 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
     const { context, canvasContext, canvas, renderer, scene, camera, options } = minecraft.getRenderer()!;
     const resultBlock: BlockModel & { buffer: Buffer; skip?: string } = block as any;
 
-    const gui = block.display?.gui || (options.renderNoGui ? DEFAULT_GUI : undefined);
+    const isGenerated = block.parents?.some((p) => p.includes("generated"));
+    const defaultTransform = isGenerated ? DEFAULT_ITEM_GUI : DEFAULT_GUI;
+    const gui = block.display?.gui || (options.renderNoGui ? defaultTransform : undefined);
 
-    if (!gui || !block.elements || !block.textures) {
+    const hasLayers = block.textures && Object.keys(block.textures).some((key) => key.startsWith("layer"));
+
+    if (!gui || (!block.elements && !hasLayers) || !block.textures) {
         resultBlock.skip = !gui ? "no gui" : !block.elements ? "no element" : "no texture";
         return resultBlock;
     }
@@ -209,83 +219,110 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
 
         const clean = [];
 
-        // Calculate volumes for each element to determine render order
-        // Smaller volumes (inner cubes) should render first for proper transparency
-        const elementsWithVolume = block.elements!.map((element, index) => {
-            const from = element.from!;
-            const to = element.to!;
-            const volume = Math.abs((to[0] - from[0]) * (to[1] - from[1]) * (to[2] - from[2]));
-            return { element, index, volume };
-        });
+        if (block.elements) {
+            // Calculate volumes for each element to determine render order
+            // Smaller volumes (inner cubes) should render first for proper transparency
+            const elementsWithVolume = block.elements!.map((element, index) => {
+                const from = element.from!;
+                const to = element.to!;
+                const volume = Math.abs((to[0] - from[0]) * (to[1] - from[1]) * (to[2] - from[2]));
+                return { element, index, volume };
+            });
 
-        // Sort by volume ascending (smallest first) to render inner objects before outer objects
-        // This is necessary for proper transparency rendering for blocks like slime_block and honey_block
-        elementsWithVolume.sort((a, b) => a.volume - b.volume);
+            // Sort by volume ascending (smallest first) to render inner objects before outer objects
+            // This is necessary for proper transparency rendering for blocks like slime_block and honey_block
+            elementsWithVolume.sort((a, b) => a.volume - b.volume);
 
-        Logger.trace(() => `Element count = ${block.elements!.length}`);
+            Logger.trace(() => `Element count = ${block.elements!.length}`);
 
-        let renderOrder = 1;
-        for (const { element, index } of elementsWithVolume) {
-            Logger.trace(() => `Element[${index}] started rendering`);
-            const calculatedSize = size(element.from!, element.to!);
-            const finalSize = calculatedSize.map((s) => Math.max(s, 0.1)) as [number, number, number];
+            let renderOrder = 1;
+            for (const { element, index } of elementsWithVolume) {
+                Logger.trace(() => `Element[${index}] started rendering`);
+                const calculatedSize = size(element.from!, element.to!);
+                const finalSize = calculatedSize.map((s) => Math.max(s, 0.1)) as [number, number, number];
 
-            if (element.rotation?.rescale) {
-                const angle = Math.abs(element.rotation.angle! * THREE.MathUtils.DEG2RAD);
-                const scale = 1 / Math.cos(angle);
-                if (element.rotation.axis == "y") {
-                    finalSize[0] *= scale;
-                    finalSize[2] *= scale;
-                } else if (element.rotation.axis == "x") {
-                    finalSize[1] *= scale;
-                    finalSize[2] *= scale;
-                } else if (element.rotation.axis == "z") {
-                    finalSize[0] *= scale;
-                    finalSize[1] *= scale;
-                }
-            }
-
-            element.calculatedSize = finalSize;
-
-            const geometry = new THREE.BoxGeometry(...finalSize, 1, 1, 1);
-            const materials = await constructBlockMaterial(minecraft, block, element);
-            const cube = new THREE.Mesh(geometry, materials);
-
-            cube.position.set(0, 0, 0);
-            cube.position.add(new THREE.Vector3(...element.from!));
-            cube.position.add(new THREE.Vector3(...element.to!));
-            cube.position.multiplyScalar(0.5);
-            cube.position.add(new THREE.Vector3(-8, -8, -8));
-
-            Logger.trace(() => `Element[${index}] position set to ${cube.position.toArray().join(",")}`);
-
-            if (element.rotation) {
-                const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
-                const angle = element.rotation.angle! * THREE.MathUtils.DEG2RAD;
-
-                cube.position.sub(origin);
-
-                if (element.rotation.axis == "y") {
-                    cube.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-                    cube.rotateY(angle);
-                } else if (element.rotation.axis == "x") {
-                    cube.position.applyAxisAngle(new THREE.Vector3(1, 0, 0), angle);
-                    cube.rotateX(angle);
-                } else if (element.rotation.axis == "z") {
-                    cube.position.applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
-                    cube.rotateZ(angle);
+                if (element.rotation?.rescale) {
+                    const angle = Math.abs(element.rotation.angle! * THREE.MathUtils.DEG2RAD);
+                    const scale = 1 / Math.cos(angle);
+                    if (element.rotation.axis == "y") {
+                        finalSize[0] *= scale;
+                        finalSize[2] *= scale;
+                    } else if (element.rotation.axis == "x") {
+                        finalSize[1] *= scale;
+                        finalSize[2] *= scale;
+                    } else if (element.rotation.axis == "z") {
+                        finalSize[0] *= scale;
+                        finalSize[1] *= scale;
+                    }
                 }
 
-                cube.position.add(origin);
-                cube.updateMatrix();
+                element.calculatedSize = finalSize;
 
-                Logger.trace(() => `Element[${index}] rotation applied`);
+                const geometry = new THREE.BoxGeometry(...finalSize, 1, 1, 1);
+                const materials = await constructBlockMaterial(minecraft, block, element);
+                const cube = new THREE.Mesh(geometry, materials);
+
+                cube.position.set(0, 0, 0);
+                cube.position.add(new THREE.Vector3(...element.from!));
+                cube.position.add(new THREE.Vector3(...element.to!));
+                cube.position.multiplyScalar(0.5);
+                cube.position.add(new THREE.Vector3(-8, -8, -8));
+
+                Logger.trace(() => `Element[${index}] position set to ${cube.position.toArray().join(",")}`);
+
+                if (element.rotation) {
+                    const origin = new THREE.Vector3(...element.rotation.origin!).add(new THREE.Vector3(-8, -8, -8));
+                    const angle = element.rotation.angle! * THREE.MathUtils.DEG2RAD;
+
+                    cube.position.sub(origin);
+
+                    if (element.rotation.axis == "y") {
+                        cube.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+                        cube.rotateY(angle);
+                    } else if (element.rotation.axis == "x") {
+                        cube.position.applyAxisAngle(new THREE.Vector3(1, 0, 0), angle);
+                        cube.rotateX(angle);
+                    } else if (element.rotation.axis == "z") {
+                        cube.position.applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
+                        cube.rotateZ(angle);
+                    }
+
+                    cube.position.add(origin);
+                    cube.updateMatrix();
+
+                    Logger.trace(() => `Element[${index}] rotation applied`);
+                }
+
+                cube.renderOrder = renderOrder++;
+
+                scene.add(cube);
+                clean.push(cube);
             }
+        } else if (hasLayers) {
+            // Render as layers (generated item)
+            const layers = Object.keys(block.textures!)
+                .filter((key) => key.startsWith("layer"))
+                .sort((a, b) => parseInt(a.substring(5)) - parseInt(b.substring(5)));
 
-            cube.renderOrder = renderOrder++;
+            let renderOrder = 1;
+            for (const layer of layers) {
+                const texturePath = decodeTexture(layer, block);
+                if (!texturePath) continue;
 
-            scene.add(cube);
-            clean.push(cube);
+                const geometry = new THREE.PlaneGeometry(16, 16);
+                const layerIndex = parseInt(layer.substring(5)); // "layer0" → 0
+                const face: Face = { texture: layer, uv: [0, 0, 16, 16], tintindex: layerIndex };
+                const element: Element = { from: [0, 0, 0], to: [16, 16, 16] };
+                const material = await constructTextureMaterial(minecraft, block, texturePath, face, element, "front");
+
+                const plane = new THREE.Mesh(geometry, material);
+                // Slight Z offset to avoid Z-fighting between layers
+                plane.position.set(0, 0, renderOrder * 0.001);
+                plane.renderOrder = renderOrder++;
+
+                scene.add(plane);
+                clean.push(plane);
+            }
         }
 
         const rx = gui.rotation[0] * THREE.MathUtils.DEG2RAD;
@@ -339,6 +376,50 @@ export async function render(minecraft: Minecraft, block: BlockModel): Promise<B
     return resultBlock;
 }
 
+/**
+ * Samples the grass colormap texture at the given temperature/downfall
+ * coordinates and returns a 0xRRGGBB colour integer.
+ *
+ * This helper is shared between the 3-D block renderer (getTintColor) and the
+ * 2-D sprite renderer (render-item.ts).
+ *
+ * @param minecraft  Minecraft instance used to fetch the colormap texture.
+ * @param textureCache  The renderer's image cache (3-D or sprite).
+ */
+export async function lookupGrassColormap(
+    minecraft: Minecraft,
+    textureCache: { [key: string]: rawCanvas.Image },
+    temperature: number,
+    downfall: number,
+): Promise<number> {
+    const colormapPath = "colormap/grass";
+
+    let image = textureCache[colormapPath];
+    if (!image) {
+        try {
+            const buffer = await minecraft.getTextureFile(colormapPath);
+            image = await rawCanvas.loadImage(buffer);
+            textureCache[colormapPath] = image;
+        } catch (e) {
+            return 0xffffff;
+        }
+    }
+
+    const w = image.width;
+    const h = image.height;
+    const adjustedDownfall = downfall * temperature;
+
+    const x = Math.floor((1.0 - temperature) * (w - 1));
+    const y = Math.floor((1.0 - adjustedDownfall) * (h - 1));
+
+    const canvas = rawCanvas.createCanvas(1, 1);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
+    const data = ctx.getImageData(0, 0, 1, 1).data;
+
+    return (data[0] << 16) | (data[1] << 8) | data[2];
+}
+
 async function getTintColor(minecraft: Minecraft, block: BlockModel, face: Face): Promise<number> {
     if (face.tintindex === undefined || face.tintindex === null) return 0xffffff;
 
@@ -352,39 +433,22 @@ async function getTintColor(minecraft: Minecraft, block: BlockModel, face: Face)
         if (Array.isArray(val)) {
             return (Math.floor(val[0] * 255) << 16) | (Math.floor(val[1] * 255) << 8) | Math.floor(val[2] * 255);
         } else {
+            // val is a signed 32-bit ARGB integer; strip the alpha byte.
             return val & 0xffffff;
         }
     } else if (tint.type === "minecraft:grass") {
         const { textureCache } = minecraft.getRenderer()!;
-        const colormapPath = "colormap/grass";
-
-        let image = textureCache[colormapPath];
-        if (!image) {
-            try {
-                const buffer = await minecraft.getTextureFile(colormapPath);
-                image = await rawCanvas.loadImage(buffer);
-                textureCache[colormapPath] = image;
-            } catch (e) {
-                return 0xffffff;
-            }
-        }
-
-        const w = image.width;
-        const h = image.height;
-        const temp = tint.temperature;
-        const downfall = tint.downfall;
-
-        const adjustedDownfall = downfall * temp;
-
-        const x = Math.floor((1.0 - temp) * (w - 1));
-        const y = Math.floor((1.0 - adjustedDownfall) * (h - 1));
-
-        const canvas = rawCanvas.createCanvas(1, 1);
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(image, x, y, 1, 1, 0, 0, 1, 1);
-        const data = ctx.getImageData(0, 0, 1, 1).data;
-
-        return (data[0] << 16) | (data[1] << 8) | data[2];
+        return lookupGrassColormap(minecraft, textureCache, tint.temperature, tint.downfall);
+    } else if (
+        tint.type === "minecraft:potion" ||
+        tint.type === "minecraft:dye" ||
+        tint.type === "minecraft:map_color" ||
+        tint.type === "minecraft:firework"
+    ) {
+        // All four types carry a `default` field that is a signed 32-bit ARGB
+        // integer (high byte = alpha, low three bytes = RGB).  We strip the
+        // alpha byte to get the 0xRRGGBB tint colour.
+        return tint.default & 0xffffff;
     }
 
     return 0xffffff;
@@ -580,7 +644,7 @@ async function decodeFace(
     return await constructTextureMaterial(minecraft, block, decodedTexture!, face!, element, direction);
 }
 
-function decodeTexture(texture: string, block: BlockModel): string | null {
+export function decodeTexture(texture: string, block: BlockModel): string | null {
     if (typeof texture !== "string") return null;
     texture = texture ?? "";
     if (!texture) return null;

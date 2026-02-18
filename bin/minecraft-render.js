@@ -11,10 +11,15 @@ program
     .option("-w, --width [width]", "output image width", 1000)
     .option("-t, --height [height]", "output image height", 1000)
     .option("-d, --distance [distance]", "distance between camera and block", 20)
+    .option(
+        "--type <type>",
+        'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "item-blocks" (block models referenced by item definitions)',
+        "all",
+    )
     .option("-v, --verbose", "increases logging level", (v, p) => (typeof v != "undefined" ? v : p + 1), Logger.categories.info)
     .option("-p, --plane", "debugging plane and axis", 0)
     .option("-A, --no-animation", "disables apng generation")
-    .option("-f, --filter <regex>", "regex pattern to filter blocks by name")
+    .option("-f, --filter <regex>", "regex pattern to filter blocks/items by name")
     .option("-a, --ambient [intensity]", "ambient light intensity (0-1)", (v) => parseFloat(v), 0.25)
     .option("-e, --emissive", "enable emissive for non-shaded elements")
     .option("-S, --no-shade", "disable shading for all elements")
@@ -29,16 +34,10 @@ async function Main() {
     Logger.level = options.verbose;
 
     const minecraft = Minecraft.open(path.resolve(program.args[0]));
-    const blocks = filterByRegex(options.filter, await minecraft.getItemBlockList());
 
-    let i = 0;
     const folder = path.resolve(program.args[1] || "output");
-    const blocksFolder = path.join(folder, "blocks");
-
-    await mkdirp(blocksFolder);
-
-    const padSize = Math.ceil(Math.log10(blocks.length));
-    const totalBlocks = blocks.length.toString().padStart(padSize, "0");
+    const outputFolder = path.join(folder, options.type);
+    await mkdirp(outputFolder);
 
     const rendererOptions = {
         height: parseInt(options.height),
@@ -51,38 +50,136 @@ async function Main() {
         renderNoGui: options.renderNoGui,
     };
 
-    for await (const block of minecraft.render(blocks, rendererOptions)) {
+    if (options.type === "all") {
+        // Render item sprites first, then 3-D block models.
+        const itemsFolder = path.join(folder, "items");
+        const blocksFolder = path.join(folder, "blocks");
+        await mkdirp(itemsFolder);
+        await mkdirp(blocksFolder);
+        await renderItemSprites(minecraft, itemsFolder, rendererOptions);
+        await render3DModels(minecraft, blocksFolder, rendererOptions, "blocks");
+    } else if (options.type === "items") {
+        await renderItemSprites(minecraft, outputFolder, rendererOptions);
+    } else if (options.type === "blocks") {
+        await render3DModels(minecraft, outputFolder, rendererOptions, "blocks");
+    } else if (options.type === "item-blocks") {
+        await render3DModels(minecraft, outputFolder, rendererOptions, "item-blocks");
+    } else {
+        console.error(`Unknown --type "${options.type}". Valid values: all, blocks, items, item-blocks`);
+        process.exit(1);
+    }
+
+    console.log(`\nRendering completed! Output folder: "${folder}"`);
+}
+
+// ---------------------------------------------------------------------------
+// 2-D pixel-art sprite rendering (items)
+// ---------------------------------------------------------------------------
+
+async function renderItemSprites(minecraft, outputFolder, rendererOptions) {
+    console.log("Loading item list…");
+    const allModels = await minecraft.getItemList();
+    const models = filterByRegex(options.filter, allModels);
+
+    const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
+    const total = models.length.toString().padStart(padSize, "0");
+
+    console.log(`Rendering ${models.length} item sprite(s) → "${outputFolder}"\n`);
+
+    let i = 0;
+    let rendered = 0;
+    let skipped = 0;
+
+    for await (const block of minecraft.renderSprites(models, rendererOptions)) {
         const j = (++i).toString().padStart(padSize, "0");
 
         if (options.debugModels) {
-            const modelPath = path.join(blocksFolder, block.blockName + ".json");
+            const modelPath = path.join(outputFolder, block.blockName + ".json");
             await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
         }
 
         if (!block.buffer) {
-            console.log(`[${j} / ${totalBlocks}] ${block.blockName} skipped due to "${block.skip}"`);
+            console.log(`[${j} / ${total}] SKIP  ${block.blockName}  (${block.skip})`);
+            skipped++;
             continue;
         }
 
-        const filePath = path.join(blocksFolder, block.blockName + ".png");
+        const ext = block.buffer.length > 8 && block.buffer.slice(0, 4).toString("hex") === "89504e47" ? ".png" : ".png";
+        const filePath = path.join(outputFolder, block.blockName + ext);
         await fs.promises.writeFile(filePath, block.buffer);
 
-        console.log(`[${j} / ${totalBlocks}] ${block.blockName} rendered to ${filePath}`);
+        console.log(`[${j} / ${total}] OK    ${block.blockName}`);
+        rendered++;
     }
 
-    console.log(`Rendering completed! "${folder}"`);
+    console.log(`\nSprites: ${rendered} rendered, ${skipped} skipped.`);
 }
+
+// ---------------------------------------------------------------------------
+// 3-D block model rendering (blocks / item-blocks)
+// ---------------------------------------------------------------------------
+
+async function render3DModels(minecraft, outputFolder, rendererOptions, type) {
+    console.log(`Loading ${type} list…`);
+
+    let allModels;
+    if (type === "blocks") {
+        allModels = await minecraft.getBlockList();
+    } else {
+        // item-blocks: block models that are referenced from item definitions
+        allModels = await minecraft.getItemBlockList();
+    }
+
+    const models = filterByRegex(options.filter, allModels);
+
+    const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
+    const total = models.length.toString().padStart(padSize, "0");
+
+    console.log(`Rendering ${models.length} ${type} model(s) → "${outputFolder}"\n`);
+
+    let i = 0;
+    let rendered = 0;
+    let skipped = 0;
+
+    for await (const block of minecraft.render(models, rendererOptions)) {
+        const j = (++i).toString().padStart(padSize, "0");
+
+        if (options.debugModels) {
+            const modelPath = path.join(outputFolder, block.blockName + ".json");
+            await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
+        }
+
+        if (!block.buffer) {
+            console.log(`[${j} / ${total}] SKIP  ${block.blockName}  (${block.skip})`);
+            skipped++;
+            continue;
+        }
+
+        const filePath = path.join(outputFolder, block.blockName + ".png");
+        await fs.promises.writeFile(filePath, block.buffer);
+
+        console.log(`[${j} / ${total}] OK    ${block.blockName}`);
+        rendered++;
+    }
+
+    console.log(`\n${type}: ${rendered} rendered, ${skipped} skipped.`);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
 
 function filterByRegex(pattern, array) {
     if (!pattern) return array;
-
     const regex = new RegExp(pattern);
-
     return array.filter((block) => regex.test(block.blockName));
 }
 
 if (program.args.length) {
-    Main().catch((e) => console.error("Rendering failed!", e));
+    Main().catch((e) => {
+        console.error("Rendering failed!", e);
+        process.exit(1);
+    });
 } else {
     program.help();
 }

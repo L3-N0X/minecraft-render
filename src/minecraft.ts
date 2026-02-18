@@ -1,12 +1,13 @@
-import { model } from "crc/crcjam.js";
 import { destroyRenderer, prepareRenderer, render } from "./render.js";
+import { destroySpriteRenderer, prepareSpriteRenderer, renderSprite } from "./render-item.js";
 import { Jar } from "./utils/jar.js";
-import type { AnimationMeta, BlockModel, Renderer, RendererOptions } from "./utils/types.js";
+import type { AnimationMeta, BlockModel, Renderer, RendererOptions, SpriteRenderer } from "./utils/types.js";
 import merge from "lodash/merge.js";
 
 export class Minecraft {
     protected jar: Jar;
     protected renderer!: Renderer | null;
+    protected _spriteRenderer: SpriteRenderer | null = null;
     protected _cache: { [key: string]: any } = {};
 
     protected constructor(public file: string | Jar) {
@@ -43,6 +44,45 @@ export class Minecraft {
             .map((entry) => entry.name.slice("assets/minecraft/items/".length, -".json".length));
     }
 
+    async getItemList(): Promise<BlockModel[]> {
+        const items = await this.getItemNameList();
+        const models: BlockModel[] = [];
+
+        for (const item of items) {
+            try {
+                const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
+
+                if (itemDefinition.model) {
+                    let modelPath = itemDefinition.model.model;
+                    let model_type = itemDefinition.model.type;
+                    if (model_type === "minecraft:select") {
+                        modelPath = itemDefinition.model.fallback.model;
+                    }
+
+                    if (modelPath.startsWith("minecraft:")) {
+                        modelPath = modelPath.substring("minecraft:".length);
+                    }
+
+                    const model = await this.getModel(modelPath);
+                    model.blockName = item;
+
+                    // For minecraft:select, tints are nested inside the fallback model
+                    // definition, not at the top-level model object.
+                    const tints =
+                        model_type === "minecraft:select" ? itemDefinition.model.fallback?.tints : itemDefinition.model.tints;
+                    if (tints) {
+                        model.tints = tints;
+                    }
+                    models.push(model);
+                }
+            } catch (e) {
+                // Ignore errors
+            }
+        }
+
+        return models;
+    }
+
     async getItemBlockList(): Promise<BlockModel[]> {
         const items = await this.getItemNameList();
         const models: BlockModel[] = [];
@@ -69,8 +109,12 @@ export class Minecraft {
                         const model = await this.getModel(modelPath);
                         model.blockName = item; // Override the name so it saves as the item name
 
-                        if (itemDefinition.model.tints) {
-                            model.tints = itemDefinition.model.tints;
+                        // For minecraft:select, tints are nested inside the fallback model
+                        // definition, not at the top-level model object.
+                        const tints =
+                            model_type === "minecraft:select" ? itemDefinition.model.fallback?.tints : itemDefinition.model.tints;
+                        if (tints) {
+                            model.tints = tints;
                         }
                         models.push(model);
                     }
@@ -153,11 +197,40 @@ export class Minecraft {
         }
     }
 
+    /**
+     * Renders each item in `blocks` as a pixel-art sprite (2D, nearest-neighbour
+     * upscaling). Only items that carry layer textures (layer0, layer1 …) are
+     * rendered; items backed by full 3D block models are yielded with a `skip`
+     * reason so callers can decide how to handle them.
+     *
+     * Animation is supported: items whose textures have an `.mcmeta` sidecar
+     * are returned as APNGs when `options.animation` is `true` (the default).
+     */
+    async *renderSprites(blocks: BlockModel[], options?: RendererOptions) {
+        try {
+            await this.prepareSpriteRenderEnvironment(options);
+
+            for (const block of blocks) {
+                yield await renderSprite(this, block);
+            }
+        } finally {
+            await this.cleanupSpriteRenderEnvironment();
+        }
+    }
+
     async getModel(blockName: string): Promise<BlockModel> {
         let { parent, ...model } = await this.getModelFile(blockName);
 
         if (parent) {
-            model = merge({}, await this.getModel(parent), model);
+            // "builtin/*" models (e.g. builtin/generated, builtin/entity) are
+            // virtual Minecraft model types that have no JSON file on disk.
+            // We treat them as terminal roots and stop recursion here.
+            const normalizedParent = parent.startsWith("minecraft:") ? parent.substring("minecraft:".length) : parent;
+            const isBuiltin = normalizedParent.startsWith("builtin/");
+
+            if (!isBuiltin) {
+                model = merge({}, await this.getModel(parent), model);
+            }
 
             if (!model.parents) {
                 model.parents = [];
@@ -185,5 +258,19 @@ export class Minecraft {
 
     getRenderer() {
         return this.renderer!;
+    }
+
+    prepareSpriteRenderEnvironment(options: RendererOptions = {}) {
+        this._spriteRenderer = prepareSpriteRenderer(options);
+    }
+
+    cleanupSpriteRenderEnvironment() {
+        if (!this._spriteRenderer) return;
+        destroySpriteRenderer(this._spriteRenderer);
+        this._spriteRenderer = null;
+    }
+
+    getSpriteRenderer() {
+        return this._spriteRenderer;
     }
 }

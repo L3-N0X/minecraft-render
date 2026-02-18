@@ -22,7 +22,20 @@ export interface Rotation {
 }
 
 export type BlockFaces = "north" | "south" | "east" | "west" | "up" | "down";
-export type BlockSides = "all" | "top" | "bottom" | "side" | "front" | "particle" | "pane" | "wood" | "back" | BlockFaces;
+export type BlockSides =
+    | "all"
+    | "top"
+    | "bottom"
+    | "side"
+    | "front"
+    | "particle"
+    | "pane"
+    | "wood"
+    | "back"
+    | BlockFaces
+    | string;
+
+export type ItemModel = BlockModel;
 
 export interface BlockModel {
     blockName?: string;
@@ -32,7 +45,7 @@ export interface BlockModel {
 
     parent?: string;
     textures?: {
-        [key in BlockSides]?: string | { sprite: string };
+        [key: string]: string | { sprite: string } | undefined;
     };
     gui_light?: "front" | "side";
     display?: {
@@ -52,6 +65,22 @@ export interface BlockModel {
         | {
               type: "minecraft:constant";
               value: number | [number, number, number];
+          }
+        | {
+              type: "minecraft:potion";
+              default: number;
+          }
+        | {
+              type: "minecraft:dye";
+              default: number;
+          }
+        | {
+              type: "minecraft:map_color";
+              default: number;
+          }
+        | {
+              type: "minecraft:firework";
+              default: number;
           }
     )[];
     elements?: Element[];
@@ -107,4 +136,16 @@ export interface RendererOptions {
     useEmissive?: boolean;
     disableShade?: boolean;
     renderNoGui?: boolean;
+}
+
+/**
+ * Lightweight renderer state used for 2D pixel-art item sprite rendering.
+ * Unlike {@link Renderer}, this does not require a WebGL context or THREE.js scene.
+ */
+export interface SpriteRenderer {
+    /** Cache of loaded images keyed by texture path. */
+    textureCache: { [key: string]: rawCanvas.Image };
+    /** Cache of animation metadata keyed by texture path (null means no animation). */
+    animatedCache: { [key: string]: AnimationMeta | null };
+    options: Required<Pick<RendererOptions, "width" | "height" | "distance" | "animation">>;
 }
