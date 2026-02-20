@@ -1,6 +1,5 @@
 import { destroyRenderer, prepareRenderer, render } from "./render.js";
 import { destroySpriteRenderer, prepareSpriteRenderer, renderSprite } from "./render-item.js";
-import { renderBlockEntity } from "./render-block-entity.js";
 import { Jar } from "./utils/jar.js";
 import type {
   AnimationMeta,
@@ -169,115 +168,8 @@ export class Minecraft {
   }
 
   async getSpecialItemList(): Promise<BlockModel[]> {
-    const items = await this.getItemNameList();
-    const models: BlockModel[] = [];
-    const jemFolder = path.join(process.cwd(), "blockentity_models");
-
-    // Pre-load available JEM models
-    const jemFiles = fs.readdirSync(jemFolder).filter((f) => f.endsWith(".json"));
-    const jemCache: { [key: string]: any } = {};
-    for (const file of jemFiles) {
-      const name = file.replace(".json", "");
-      jemCache[name] = JSON.parse(fs.readFileSync(path.join(jemFolder, file), "utf-8"));
-    }
-
-    for (const item of items) {
-      try {
-        const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
-
-        if (itemDefinition.model && itemDefinition.model.type === "minecraft:special") {
-          const baseModelPath = itemDefinition.model.base.replace("minecraft:", "");
-          const specialType = itemDefinition.model.model.type.replace("minecraft:", "");
-
-          // Get the base model for display transforms
-          let baseModel = await this.getModel(baseModelPath);
-          baseModel.blockName = item;
-          baseModel.specialType = specialType;
-
-          // Find matching JEM model
-          // Mapping: specialType -> jem filename
-          let jemModelName = specialType;
-          if (specialType === "head" || specialType === "player_head") {
-            // Skull types depend on "kind"
-            const kind = itemDefinition.model.model.kind;
-            if (kind) {
-              jemModelName = `head_${kind}`;
-            } else {
-              jemModelName = "head_skeleton"; // Default?
-            }
-          } else if (specialType === "shield") {
-            jemModelName = "shield";
-          } else if (specialType === "banner") {
-            jemModelName = "banner";
-          } else if (specialType === "trident") {
-            jemModelName = "trident"; // If we have it
-          } else if (specialType === "bed") {
-            jemModelName = "bed";
-          } else if (specialType === "chest") {
-            jemModelName = "chest";
-          } else if (specialType === "shulker_box") {
-            jemModelName = "shulker_box";
-          } else if (specialType === "decorated_pot") {
-            jemModelName = "decorated_pot";
-          }
-
-          // Handle chest variants (ender_chest, trapped_chest)
-          if (item === "ender_chest") jemModelName = "ender_chest";
-          if (item === "trapped_chest") jemModelName = "trapped_chest";
-
-          if (jemCache[jemModelName]) {
-            baseModel.jemModel = jemCache[jemModelName];
-
-            // Resolve texture
-            // The item definition often contains texture info in the model payload
-            // e.g. "texture": "minecraft:black" for beds
-            // or "texture": "minecraft:copper" for chests
-
-            const specialData = itemDefinition.model.model;
-
-            if (specialData.texture) {
-              // E.g. "minecraft:black" -> we need to find "assets/minecraft/textures/entity/bed/black.png"
-              // But we don't know the folder easily.
-              // However, we can construct it based on type.
-              let textureName = specialData.texture.replace("minecraft:", "");
-
-              if (specialType === "bed") {
-                baseModel.resolvedTexture = `entity/bed/${textureName}`;
-              } else if (specialType === "chest") {
-                baseModel.resolvedTexture = `entity/chest/${textureName}`;
-              } else if (specialType === "shulker_box") {
-                baseModel.resolvedTexture = `entity/shulker/${textureName}`;
-              }
-            }
-
-            // Fallback for specific items if no texture param
-            if (!baseModel.resolvedTexture) {
-              if (specialType === "shield") baseModel.resolvedTexture = "entity/shield/base";
-              if (specialType === "banner") baseModel.resolvedTexture = "entity/banner/base";
-              if (specialType === "decorated_pot")
-                baseModel.resolvedTexture = "entity/decorated_pot/decorated_pot_side"; // Uses multiple?
-
-              if (specialType === "head" || specialType === "player_head") {
-                const kind = specialData.kind || "skeleton";
-                if (kind === "skeleton") baseModel.resolvedTexture = "entity/skeleton/skeleton";
-                if (kind === "wither_skeleton")
-                  baseModel.resolvedTexture = "entity/skeleton/wither_skeleton";
-                if (kind === "zombie") baseModel.resolvedTexture = "entity/zombie/zombie";
-                if (kind === "creeper") baseModel.resolvedTexture = "entity/creeper/creeper";
-                if (kind === "piglin") baseModel.resolvedTexture = "entity/piglin/piglin";
-                if (kind === "dragon") baseModel.resolvedTexture = "entity/enderdragon/dragon";
-                if (kind === "player") baseModel.resolvedTexture = "entity/steve";
-              }
-            }
-
-            models.push(baseModel);
-          }
-        }
-      } catch (e) {
-        // Ignore
-      }
-    }
-    return models;
+    // TODO: Implement this method to return items with "minecraft:special" model types, which are block entities and use textures in the textures/entity folders instead, those need the gltf models in the assets folder from this project root instead, the models are not available in the Minecraft jar files
+    return [];
   }
 
   async getBlockList(): Promise<BlockModel[]> {
@@ -380,7 +272,7 @@ export class Minecraft {
       await this.prepareRenderEnvironment(options);
 
       for (const block of blocks) {
-        yield await renderBlockEntity(this, block);
+        // yield await renderBlockEntity(this, block);  NOT IMPLEMENTED YET
       }
     } finally {
       await this.cleanupRenderEnvironment();

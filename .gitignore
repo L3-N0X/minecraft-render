@@ -3,3 +3,9 @@ dist
 output
 *.jar
 TODO.md
+.agent
+.agents
+.cline
+.qwen
+.roo
+skills-lock.json
