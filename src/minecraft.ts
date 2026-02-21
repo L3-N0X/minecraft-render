@@ -1,16 +1,92 @@
 import { destroyRenderer, prepareRenderer, render } from "./render.js";
 import { destroySpriteRenderer, prepareSpriteRenderer, renderSprite } from "./render-item.js";
+import { renderBlockEntity } from "./render-block-entity.js";
 import { Jar } from "./utils/jar.js";
+import { Logger } from "./utils/logger.js";
 import type {
   AnimationMeta,
   BlockModel,
   Renderer,
   RendererOptions,
   SpriteRenderer,
+  SpecialModelInfo,
 } from "./utils/types.js";
 import merge from "lodash/merge.js";
 import * as fs from "fs";
 import * as path from "path";
+
+function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
+  if (!modelNode) return null;
+
+  if (modelNode.type === "minecraft:special") {
+    const innerModel = modelNode.model;
+    if (!innerModel) return null;
+
+    const baseModel = modelNode.base?.replace(/^minecraft:/, "");
+
+    const result: SpecialModelInfo = {
+      specialType: innerModel.type,
+      baseModel: baseModel || "",
+    };
+
+    // Extract type-specific fields
+    if (innerModel.color !== undefined) result.color = innerModel.color;
+    if (innerModel.kind !== undefined) result.kind = innerModel.kind;
+    if (innerModel.texture !== undefined) result.texture = innerModel.texture;
+
+    return result;
+  }
+
+  // Handle select type - check fallback first, then cases
+  if (modelNode.type === "minecraft:select") {
+    if (modelNode.fallback) {
+      const fallbackResult = extractSpecialModel(modelNode.fallback);
+      if (fallbackResult) return fallbackResult;
+    }
+
+    if (modelNode.cases && Array.isArray(modelNode.cases)) {
+      for (const caseObj of modelNode.cases) {
+        if (caseObj.model) {
+          const caseResult = extractSpecialModel(caseObj.model);
+          if (caseResult) return caseResult;
+        }
+      }
+    }
+  }
+
+  // Handle condition type - check on_false first (non-active state), then on_true
+  if (modelNode.type === "minecraft:condition") {
+    if (modelNode.on_false) {
+      const falseResult = extractSpecialModel(modelNode.on_false);
+      if (falseResult) return falseResult;
+    }
+
+    if (modelNode.on_true) {
+      const trueResult = extractSpecialModel(modelNode.on_true);
+      if (trueResult) return trueResult;
+    }
+  }
+
+  // Handle composite type - check each model in the array
+  if (modelNode.type === "minecraft:composite" && Array.isArray(modelNode.models)) {
+    for (const subModel of modelNode.models) {
+      const subResult = extractSpecialModel(subModel);
+      if (subResult) return subResult;
+    }
+  }
+
+  // Handle range_dispatch - check each case
+  if (modelNode.type === "minecraft:range_dispatch" && Array.isArray(modelNode.cases)) {
+    for (const caseObj of modelNode.cases) {
+      if (caseObj.model) {
+        const caseResult = extractSpecialModel(caseObj.model);
+        if (caseResult) return caseResult;
+      }
+    }
+  }
+
+  return null;
+}
 
 export class Minecraft {
   protected jar: Jar;
@@ -168,8 +244,145 @@ export class Minecraft {
   }
 
   async getSpecialItemList(): Promise<BlockModel[]> {
-    // TODO: Implement this method to return items with "minecraft:special" model types, which are block entities and use textures in the textures/entity folders instead, those need the gltf models in the assets folder from this project root instead, the models are not available in the Minecraft jar files
-    return [];
+    // Get all item names
+    const items = await this.getItemNameList();
+    const models: BlockModel[] = [];
+
+    // Define GLTF lookup table mapping special model types to GLTF files
+    const gltfLookup: { [key: string]: string } = {
+      "minecraft:bed": "bed.gltf",
+      "minecraft:chest": "chest.gltf",
+      "minecraft:shulker_box": "shulker_box.gltf",
+      "minecraft:banner": "banner.gltf",
+      "minecraft:shield": "shield.gltf",
+      "minecraft:decorated_pot": "decorated_pot.gltf",
+      "minecraft:head": "head_skeleton.gltf", // default, will be overridden by kind
+      "minecraft:player_head": "head_player.gltf",
+      "minecraft:copper_golem_statue": "copper_golem_statue.gltf",
+      "minecraft:ender_chest": "ender_chest.gltf",
+      "minecraft:trapped_chest": "trapped_chest.gltf",
+    };
+
+    // Head-specific mappings
+    const headGltfLookup: { [key: string]: string } = {
+      skeleton: "head_skeleton.gltf",
+      wither_skeleton: "head_wither_skeleton.gltf",
+      zombie: "head_zombie.gltf",
+      creeper: "head_creeper.gltf",
+      piglin: "head_piglin.gltf",
+      player: "head_player.gltf",
+      dragon: "head_dragon.gltf",
+    };
+
+    for (const item of items) {
+      try {
+        const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
+
+        if (!itemDefinition.model) continue;
+
+        // Extract special model info
+        const specialInfo = extractSpecialModel(itemDefinition.model);
+        if (!specialInfo) continue;
+
+        // Load the base model to get display transformations
+        let baseModel: BlockModel | null = null;
+        if (specialInfo.baseModel) {
+          try {
+            baseModel = await this.getModel(specialInfo.baseModel);
+          } catch (e) {
+            // If base model fails to load, continue without transforms
+            Logger.warn(() => `Could not load base model for ${item}: ${specialInfo.baseModel}`);
+          }
+        }
+
+        // Determine GLTF path
+        let gltfFileName = "";
+        if (specialInfo.specialType === "minecraft:head" && specialInfo.kind) {
+          // Handle head types specially
+          gltfFileName = headGltfLookup[specialInfo.kind] || "head_skeleton.gltf";
+        } else if (specialInfo.specialType === "minecraft:chest" && specialInfo.texture) {
+          // Handle chest types specially based on texture
+          if (specialInfo.texture === "trapped") {
+            gltfFileName = "trapped_chest.gltf";
+          } else if (specialInfo.texture === "ender") {
+            gltfFileName = "ender_chest.gltf";
+          } else {
+            // normal or christmas chests use regular chest.gltf
+            gltfFileName = "chest.gltf";
+          }
+        } else {
+          gltfFileName = gltfLookup[specialInfo.specialType] || "";
+        }
+
+        if (!gltfFileName) {
+          // Log as missing if no GLTF file found for this special type
+          Logger.warn(() => `Missing GLTF for ${specialInfo.specialType} [${item}]`);
+          continue;
+        }
+
+        // Construct the GLTF path
+        const gltfPath = `./assets/${gltfFileName}`;
+
+        // Resolve texture path based on special type
+        let resolvedTexture: string | undefined;
+        if (specialInfo.texture) {
+          if (specialInfo.specialType === "minecraft:bed") {
+            resolvedTexture = `entity/bed/${specialInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (specialInfo.specialType === "minecraft:chest") {
+            resolvedTexture = `entity/chest/${specialInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (specialInfo.specialType === "minecraft:shulker_box") {
+            resolvedTexture = `entity/shulker/${specialInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (specialInfo.specialType === "minecraft:head") {
+            if (specialInfo.texture) {
+              // Use custom texture if provided
+              resolvedTexture = specialInfo.texture.replace(/^minecraft:/, "");
+            } else {
+              // Use default texture based on kind
+              resolvedTexture = `entity/${specialInfo.kind || "skeleton"}/${specialInfo.kind || "skeleton"}`;
+            }
+          } else if (specialInfo.specialType === "minecraft:banner" && specialInfo.color) {
+            resolvedTexture = `entity/banner/${specialInfo.color}`;
+          }
+        } else if (specialInfo.specialType === "minecraft:head" && specialInfo.kind) {
+          // Map head kind to its actual texture path in the jar
+          const headTexturePaths: { [key: string]: string } = {
+            skeleton: "entity/skeleton/skeleton",
+            wither_skeleton: "entity/skeleton/wither_skeleton",
+            zombie: "entity/zombie/zombie",
+            creeper: "entity/creeper/creeper",
+            piglin: "entity/piglin/piglin",
+            dragon: "entity/enderdragon/dragon",
+            player: "entity/player/wide/steve",
+          };
+          resolvedTexture =
+            headTexturePaths[specialInfo.kind] ?? `entity/${specialInfo.kind}/${specialInfo.kind}`;
+        }
+
+        // Create the BlockModel with all required information
+        const model: BlockModel = {
+          blockName: item,
+          specialType: specialInfo.specialType,
+          resolvedTexture: resolvedTexture,
+          gltfPath: gltfPath,
+        };
+
+        // Copy display transforms from base model if available
+        if (baseModel?.display?.gui) {
+          if (!model.display) model.display = {};
+          model.display.gui = baseModel.display.gui;
+        }
+
+        models.push(model);
+      } catch (e) {
+        // Ignore errors for individual items
+        Logger.warn(
+          () =>
+            `Could not process special item ${item}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    return models;
   }
 
   async getBlockList(): Promise<BlockModel[]> {
@@ -272,7 +485,7 @@ export class Minecraft {
       await this.prepareRenderEnvironment(options);
 
       for (const block of blocks) {
-        // yield await renderBlockEntity(this, block);  NOT IMPLEMENTED YET
+        yield await renderBlockEntity(this, block);
       }
     } finally {
       await this.cleanupRenderEnvironment();

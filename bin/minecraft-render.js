@@ -13,7 +13,7 @@ program
   .option("-d, --distance [distance]", "distance between camera and block", 20)
   .option(
     "--type <type>",
-    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "item-blocks" (block models referenced by item definitions)',
+    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "item-blocks" (block models referenced by item definitions), "special" (special block entities like beds, chests, heads)',
     "all",
   )
   .option(
@@ -71,9 +71,11 @@ async function Main() {
     await render3DModels(minecraft, outputFolder, rendererOptions, "blocks");
   } else if (options.type === "item-blocks") {
     await render3DModels(minecraft, outputFolder, rendererOptions, "item-blocks");
+  } else if (options.type === "special") {
+    await renderSpecialItems(minecraft, outputFolder, rendererOptions);
   } else {
     console.error(
-      `Unknown --type "${options.type}". Valid values: all, blocks, items, item-blocks`,
+      `Unknown --type "${options.type}". Valid values: all, blocks, items, item-blocks, special`,
     );
     process.exit(1);
   }
@@ -139,7 +141,12 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
   const total = models.length.toString().padStart(padSize, "0");
 
-  console.log(`Rendering ${models.length} special item(s) → "${outputFolder}"\n`);
+  // For "special" type, save to a "special" subdirectory to match the structure
+  const specialOutputFolder =
+    options.type === "special" ? path.join(folder, "special") : outputFolder;
+  await mkdirp(specialOutputFolder);
+
+  console.log(`Rendering ${models.length} special item(s) → "${specialOutputFolder}"\n`);
 
   let i = 0;
   let rendered = 0;
@@ -149,7 +156,7 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
     const j = (++i).toString().padStart(padSize, "0");
 
     if (options.debugModels) {
-      const modelPath = path.join(outputFolder, block.blockName + ".json");
+      const modelPath = path.join(specialOutputFolder, block.blockName + ".json");
       await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
     }
 
@@ -159,7 +166,7 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
       continue;
     }
 
-    const filePath = path.join(outputFolder, block.blockName + ".png");
+    const filePath = path.join(specialOutputFolder, block.blockName + ".png");
     await fs.promises.writeFile(filePath, block.buffer);
 
     console.log(`[${j} / ${total}] OK    ${block.blockName}`);

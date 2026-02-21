@@ -2,6 +2,19 @@ import type * as THREE from "three";
 import type * as rawCanvas from "@napi-rs/canvas";
 import type gl from "gl";
 
+export interface SpecialModelInfo {
+  /** e.g. "minecraft:bed", "minecraft:chest", "minecraft:head" */
+  specialType: string;
+  /** Resolved texture path relative to assets/minecraft/textures/, no .png */
+  resolvedTexture?: string;
+  /** The `base` model path (e.g. "item/white_bed") for transform lookup */
+  baseModel: string;
+  /** Sub-fields: color (banner), kind (head), texture (bed/chest/shulker) */
+  color?: string; // banner color
+  kind?: string; // head kind
+  texture?: string; // raw texture field from item def
+}
+
 export type UnwrapPromise<T> = T extends PromiseLike<infer U> ? U : T;
 export type UnwrapArray<T> = T extends Array<infer U> ? U : T;
 
@@ -88,6 +101,7 @@ export interface BlockModel {
   // Block Entity extensions
   specialType?: string; // e.g. "minecraft:bed", "minecraft:chest"
   resolvedTexture?: string; // The resolved texture path for the entity
+  gltfPath?: string; // Absolute path to the matching .gltf file in assets/
 }
 
 export interface Element {
