@@ -20,40 +20,6 @@ const DEFAULT_GUI_SCALE: [number, number, number] = [0.625, 0.625, 0.625];
 const GLTF_TO_BLOCK_SCALE = 16;
 
 /**
- * Per-GLTF-file Y-rotation correction (degrees) applied to the scene group
- * before the camera orbit.  Each GLTF was authored with a different "forward"
- * direction; this table re-aligns them so their south face points toward the
- * camera's expected viewing direction (+Z / south in Minecraft's block space).
- *
- * Values were determined empirically:
- *   bed      → authored with head at -Z, needs +180° to face camera correctly
- *   banner   → authored facing +X, needs +90° CCW to face camera
- *   chest    → 0° (faces +Z already, symmetric enough)
- *   shulker  → 0° (symmetric cube)
- *   shield   → 0° (verify)
- *   decorated_pot → 0° (verify)
- *   head_*   → 0° (verify per kind)
- */
-const GLTF_Y_CORRECTION: Record<string, number> = {
-  "bed.gltf": 135,
-  "banner.gltf": 135,
-  "chest.gltf": 135,
-  "trapped_chest.gltf": 135,
-  "ender_chest.gltf": 135,
-  "shulker_box.gltf": 135,
-  "shield.gltf": 135,
-  "decorated_pot.gltf": 135,
-  "copper_golem_statue.gltf": 135,
-  "head_skeleton.gltf": 135,
-  "head_wither_skeleton.gltf": 135,
-  "head_zombie.gltf": 135,
-  "head_creeper.gltf": 135,
-  "head_piglin.gltf": 135,
-  "head_player.gltf": 135,
-  "head_dragon.gltf": 135,
-};
-
-/**
  * Apply the browser globals that Three.js r146 references internally even when
  * we are running in Node.js.  We call this once per process, guarded so it is
  * safe to call multiple times.
@@ -268,27 +234,26 @@ export async function renderBlockEntity(
 
   // The GUI display.gui rotation encodes the camera orbit angles (same convention
   // as the regular block renderer in render.ts). The geometry receives only
-  // scale (×16 to convert meter-scale → block space) and translation.
-  // Per-GLTF Y correction re-aligns each model's "forward" direction.
+  // scale (×16 to convert meter-scale → block space).
+  // Translation is applied to the camera position, not the model (matching render.ts).
   const guiTransform = block.display.gui;
   const scale = guiTransform.scale ?? [1, 1, 1];
   const guiRot = guiTransform.rotation ?? ([...DEFAULT_GUI_ROTATION] as [number, number, number]);
   const translation = guiTransform.translation ?? [0, 0, 0];
 
-  // Per-GLTF Y correction: each GLTF was authored with a different "forward"
-  // direction. Rotate the model around Y to align south (+Z) toward the camera.
-  const gltfFileName = path.basename(block.gltfPath);
-  const yCorrectionDeg = GLTF_Y_CORRECTION[gltfFileName] ?? 0;
-  gltfScene.rotation.order = "YXZ";
-  gltfScene.rotation.y = THREE.MathUtils.degToRad(yCorrectionDeg);
-
-  // Scale ×16: GLTF meter-scale → 16-unit block space. GUI scale applied on top.
-  gltfScene.scale.set(
-    scale[0] * GLTF_TO_BLOCK_SCALE,
-    scale[1] * GLTF_TO_BLOCK_SCALE,
-    scale[2] * GLTF_TO_BLOCK_SCALE,
+  // Debug: Print GUI rotation values
+  Logger.debug(
+    () =>
+      `[${block.blockName}] GUI rotation: [${guiRot[0]}, ${guiRot[1]}, ${guiRot[2]}], ` +
+      `translation: [${translation[0]}, ${translation[1]}, ${translation[2]}], ` +
+      `scale: [${scale[0]}, ${scale[1]}, ${scale[2]}]`,
   );
-  gltfScene.position.set(translation[0], translation[1], translation[2]);
+
+  // Scale ×16: GLTF meter-scale → 16-unit block space.
+  // GUI scale is NOT applied to geometry - it's handled via camera zoom (matching render.ts).
+  gltfScene.scale.set(GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE);
+  // Model stays centered at origin; translation is applied to camera instead.
+  gltfScene.position.set(0, 0, 0);
 
   // Match the camera zoom formula from render.ts.
   camera.zoom = (1 / vecDistance(DEFAULT_GUI_SCALE)) * (scale[0] / DEFAULT_GUI_SCALE[0]);
@@ -305,16 +270,29 @@ export async function renderBlockEntity(
     Logger.trace(() => `Frame[${block.animationCurrentTick}] started for ${block.blockName}`);
 
     // Camera orbits using the GUI rotation angles — same formula as render.ts.
-    // rx = elevation (rotation[0]), ry = horizontal orbit (rotation[1] + 270°).
+    // rx = elevation (rotation[0]), ry = horizontal orbit (rotation[1] + 90°).
     const rx = guiRot[0] * THREE.MathUtils.DEG2RAD;
-    const ry = (guiRot[1] + 270) * THREE.MathUtils.DEG2RAD;
+    const ry = (guiRot[1] + 90) * THREE.MathUtils.DEG2RAD;
 
     const hDist = distance * Math.cos(rx);
     camera.position.set(hDist * Math.sin(ry), distance * Math.sin(rx), hDist * Math.cos(ry));
 
-    camera.lookAt(0, 0, 0);
+    // Apply translation to camera (matching render.ts behavior).
+    // Translation values from GUI are in block units (16 = 1 meter).
+    camera.translateX(-translation[0]);
+    camera.translateY(-translation[1]);
+    camera.translateZ(-translation[2]);
+
     camera.updateMatrix();
     camera.updateProjectionMatrix();
+    camera.lookAt(0, 0, 0);
+
+    // Debug: Print final camera transformation
+    Logger.debug(
+      () =>
+        `[${block.blockName}] Camera pos: [${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}], ` +
+        `rx=${((rx * 180) / Math.PI).toFixed(1)}°, ry=${((ry * 180) / Math.PI).toFixed(1)}°`,
+    );
 
     renderer.renderer.render(scene, camera);
     putImageData(context, canvasContext, tempBuffer, pixels, data, width, height);
