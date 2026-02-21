@@ -13,7 +13,7 @@ program
   .option("-d, --distance [distance]", "distance between camera and block", 20)
   .option(
     "--type <type>",
-    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "item-blocks" (block models referenced by item definitions), "special" (special block entities like beds, chests, heads)',
+    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "special" (special block entities like beds, chests, heads)',
     "all",
   )
   .option(
@@ -41,8 +41,6 @@ async function Main() {
   const minecraft = Minecraft.open(path.resolve(program.args[0]));
 
   const folder = path.resolve(program.args[1] || "output");
-  const outputFolder = path.join(folder, options.type);
-  await mkdirp(outputFolder);
 
   const rendererOptions = {
     height: parseInt(options.height),
@@ -63,20 +61,19 @@ async function Main() {
     await mkdirp(blocksFolder);
     await renderItemSprites(minecraft, itemsFolder, rendererOptions);
     await renderSpecialItems(minecraft, itemsFolder, rendererOptions);
-    await render3DModels(minecraft, blocksFolder, rendererOptions, "blocks");
+    await render3DModels(minecraft, blocksFolder, rendererOptions);
   } else if (options.type === "items") {
-    await renderItemSprites(minecraft, outputFolder, rendererOptions);
-    await renderSpecialItems(minecraft, outputFolder, rendererOptions);
+    await mkdirp(folder);
+    await renderItemSprites(minecraft, folder, rendererOptions);
   } else if (options.type === "blocks") {
-    await render3DModels(minecraft, outputFolder, rendererOptions, "blocks");
-  } else if (options.type === "item-blocks") {
-    await render3DModels(minecraft, outputFolder, rendererOptions, "item-blocks");
+    await mkdirp(folder);
+    await render3DModels(minecraft, folder, rendererOptions);
+    await renderSpecialItems(minecraft, folder, rendererOptions);
   } else if (options.type === "special") {
-    await renderSpecialItems(minecraft, outputFolder, rendererOptions);
+    await mkdirp(folder);
+    await renderSpecialItems(minecraft, folder, rendererOptions);
   } else {
-    console.error(
-      `Unknown --type "${options.type}". Valid values: all, blocks, items, item-blocks, special`,
-    );
+    console.error(`Unknown --type "${options.type}". Valid values: all, blocks, items, special`);
     process.exit(1);
   }
 
@@ -88,8 +85,8 @@ async function Main() {
 // ---------------------------------------------------------------------------
 
 async function renderItemSprites(minecraft, outputFolder, rendererOptions) {
-  console.log("Loading item list…");
-  const allModels = await minecraft.getItemList();
+  console.log("Loading item list...");
+  const allModels = await minecraft.getItemSpriteList();
   const models = filterByRegex(options.filter, allModels);
 
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
@@ -141,9 +138,7 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
   const total = models.length.toString().padStart(padSize, "0");
 
-  // For "special" type, save to a "special" subdirectory to match the structure
-  const specialOutputFolder =
-    options.type === "special" ? path.join(folder, "special") : outputFolder;
+  const specialOutputFolder = outputFolder;
   await mkdirp(specialOutputFolder);
 
   console.log(`Rendering ${models.length} special item(s) → "${specialOutputFolder}"\n`);
@@ -177,18 +172,24 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
 }
 
 // ---------------------------------------------------------------------------
-// 3-D block model rendering (blocks / item-blocks)
+// 3-D block model rendering
 // ---------------------------------------------------------------------------
 
-async function render3DModels(minecraft, outputFolder, rendererOptions, type) {
-  console.log(`Loading ${type} list…`);
+async function render3DModels(minecraft, outputFolder, rendererOptions) {
+  console.log("Loading blocks list…");
 
-  let allModels;
-  if (type === "blocks") {
-    allModels = await minecraft.getBlockList();
-  } else {
-    // item-blocks: block models that are referenced from item definitions
-    allModels = await minecraft.getItemBlockList();
+  // Get both explicit block references and items that resolve to 3D block models
+  const blockModels = await minecraft.getBlockList();
+  const itemBlockModels = await minecraft.getItemBlockModelList();
+
+  // Combine and deduplicate by blockName
+  const allModels = [...blockModels];
+  const existingNames = new Set(allModels.map((m) => m.blockName));
+  for (const model of itemBlockModels) {
+    if (!existingNames.has(model.blockName)) {
+      allModels.push(model);
+      existingNames.add(model.blockName);
+    }
   }
 
   const models = filterByRegex(options.filter, allModels);
@@ -196,7 +197,7 @@ async function render3DModels(minecraft, outputFolder, rendererOptions, type) {
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
   const total = models.length.toString().padStart(padSize, "0");
 
-  console.log(`Rendering ${models.length} ${type} model(s) → "${outputFolder}"\n`);
+  console.log(`Rendering ${models.length} block model(s) → "${outputFolder}"\n`);
 
   let i = 0;
   let rendered = 0;
@@ -223,7 +224,7 @@ async function render3DModels(minecraft, outputFolder, rendererOptions, type) {
     rendered++;
   }
 
-  console.log(`\n${type}: ${rendered} rendered, ${skipped} skipped.`);
+  console.log(`\nBlocks: ${rendered} rendered, ${skipped} skipped.`);
 }
 
 // ---------------------------------------------------------------------------

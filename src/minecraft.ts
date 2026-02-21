@@ -15,6 +15,45 @@ import merge from "lodash/merge.js";
 import * as fs from "fs";
 import * as path from "path";
 
+/**
+ * Checks if a resolved BlockModel represents a 3D block model
+ * (as opposed to a 2D item sprite with layer textures).
+ */
+function isBlockModel(model: BlockModel): boolean {
+  // If it has elements, it's a 3D model
+  if (model.elements && model.elements.length > 0) {
+    return true;
+  }
+  // If it has layer textures, it's a 2D sprite
+  if (model.textures && Object.keys(model.textures).some((key) => key.startsWith("layer"))) {
+    return false;
+  }
+  // If it has textures but no layers and no elements, check parents
+  // Models with textures like "top", "side", "particle" are block models
+  if (model.textures && Object.keys(model.textures).length > 0) {
+    const textureKeys = Object.keys(model.textures);
+    const blockTexturePatterns = [
+      "top",
+      "bottom",
+      "side",
+      "front",
+      "back",
+      "north",
+      "south",
+      "east",
+      "west",
+      "up",
+      "down",
+      "particle",
+      "all",
+    ];
+    if (textureKeys.some((key) => blockTexturePatterns.includes(key))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
   if (!modelNode) return null;
 
@@ -237,6 +276,115 @@ export class Minecraft {
         }
       } catch (e) {
         // Ignore errors (missing files etc)
+      }
+    }
+
+    return models;
+  }
+
+  /**
+   * Returns items that should be rendered as 2D sprites (have layer textures).
+   * This excludes items that resolve to 3D block models.
+   */
+  async getItemSpriteList(): Promise<BlockModel[]> {
+    const items = await this.getItemNameList();
+    const models: BlockModel[] = [];
+
+    for (const item of items) {
+      try {
+        const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
+
+        if (!itemDefinition.model) continue;
+
+        let modelPath = itemDefinition.model.model;
+        let model_type = itemDefinition.model.type;
+
+        // Skip special types - they are handled separately
+        if (model_type === "minecraft:special") {
+          continue;
+        }
+
+        if (model_type === "minecraft:select") {
+          modelPath = itemDefinition.model.fallback?.model;
+        }
+
+        if (!modelPath) continue;
+
+        if (modelPath.startsWith("minecraft:")) {
+          modelPath = modelPath.substring("minecraft:".length);
+        }
+
+        const model = await this.getModel(modelPath);
+        model.blockName = item;
+
+        // Only include if it's NOT a block model (i.e., has layer textures)
+        if (!isBlockModel(model)) {
+          const tints =
+            model_type === "minecraft:select"
+              ? itemDefinition.model.fallback?.tints
+              : itemDefinition.model.tints;
+          if (tints) {
+            model.tints = tints;
+          }
+          models.push(model);
+        }
+      } catch (e) {
+        // Ignore errors
+      }
+    }
+
+    return models;
+  }
+
+  /**
+   * Returns items that resolve to 3D block models (elements, no layer textures).
+   * These are items like small_dripleaf where the item model references a block model as parent.
+   * Output should go to the blocks folder and be rendered with the 3D renderer.
+   */
+  async getItemBlockModelList(): Promise<BlockModel[]> {
+    const items = await this.getItemNameList();
+    const models: BlockModel[] = [];
+
+    for (const item of items) {
+      try {
+        const itemDefinition = await this.jar.readJson(`assets/minecraft/items/${item}.json`);
+
+        if (!itemDefinition.model) continue;
+
+        let modelPath = itemDefinition.model.model;
+        let model_type = itemDefinition.model.type;
+
+        // Skip special types - they are handled separately
+        if (model_type === "minecraft:special") {
+          continue;
+        }
+
+        if (model_type === "minecraft:select") {
+          modelPath = itemDefinition.model.fallback?.model;
+        }
+
+        if (!modelPath) continue;
+
+        if (modelPath.startsWith("minecraft:")) {
+          modelPath = modelPath.substring("minecraft:".length);
+        }
+
+        const model = await this.getModel(modelPath);
+        model.blockName = item;
+
+        // Only include if it IS a block model (3D geometry, no layer textures)
+        if (isBlockModel(model)) {
+          const tints =
+            model_type === "minecraft:select"
+              ? itemDefinition.model.fallback?.tints
+              : itemDefinition.model.tints;
+          if (tints) {
+            model.tints = tints;
+          }
+          models.push(model);
+        }
+      } catch (e) {
+        // Ignore errors
       }
     }
 
