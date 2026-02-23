@@ -12,18 +12,9 @@ import * as path from "path";
 
 const DEFAULT_GUI_ROTATION: [number, number, number] = [30, 225, 0];
 
-// The default GUI scale used by the regular block renderer in render.ts.
-// GLTF models are in meter-scale (≈1 unit per block), while regular blocks
-// use 16-unit space.  We multiply by GLTF_TO_BLOCK_SCALE to normalise them
-// into the same coordinate space before applying the GUI display transforms.
 const DEFAULT_GUI_SCALE: [number, number, number] = [0.625, 0.625, 0.625];
 const GLTF_TO_BLOCK_SCALE = 16;
 
-/**
- * Apply the browser globals that Three.js r146 references internally even when
- * we are running in Node.js.  We call this once per process, guarded so it is
- * safe to call multiple times.
- */
 function ensureBrowserGlobals() {
   const g = globalThis as any;
   if (!g.__browserGlobalsPatched) {
@@ -54,13 +45,6 @@ function ensureBrowserGlobals() {
   }
 }
 
-/**
- * Strip the `images`, `textures`, and `samplers` sections from the raw GLTF
- * JSON and remove all texture references from materials.  This prevents
- * GLTFLoader from attempting to load textures via `fetch()` / `ImageLoader`,
- * which do not work for embedded data-URIs in Node.js.  We apply our own
- * textures manually after parse() returns.
- */
 function stripGltfTextures(gltfData: any): any {
   const stripped = { ...gltfData, images: [], textures: [], samplers: [] };
   if (stripped.materials) {
@@ -112,16 +96,8 @@ export async function renderBlockEntity(
     block.animationCurrentTick = 0;
   }
 
-  // Ensure browser globals that GLTFLoader references (self, ProgressEvent, Event)
-  // are available in the Node.js environment.
   ensureBrowserGlobals();
 
-  // Load the GLTF model:
-  //  1. Read the file from disk with fs (avoids fetch() for the outer JSON).
-  //  2. Strip embedded images/textures from the JSON so GLTFLoader never tries
-  //     to load them via fetch() / ImageLoader (which fail in Node.js).
-  //  3. Call GLTFLoader.parse() with the stripped JSON to build the geometry.
-  //  4. Apply our own DataTexture to all materials afterward.
   let gltfScene: THREE.Group;
   let embeddedImageBase64: string | null = null;
 
@@ -129,8 +105,6 @@ export async function renderBlockEntity(
     const absoluteGltfPath = path.resolve(block.gltfPath);
     const gltfData = JSON.parse(await fs.promises.readFile(absoluteGltfPath, "utf-8"));
 
-    // Capture the first embedded base64 image before stripping it, so we can
-    // use it as a fallback texture when no resolved texture is provided.
     const firstImage = gltfData.images?.[0];
     if (firstImage?.uri?.startsWith("data:image/")) {
       const match = firstImage.uri.match(/^data:[^;]+;base64,(.+)$/s);
@@ -153,9 +127,6 @@ export async function renderBlockEntity(
     return resultBlock;
   }
 
-  // Build the texture to apply:
-  //   - Prefer block.resolvedTexture (from jar) if available.
-  //   - Fall back to the embedded base64 image extracted from the GLTF.
   let texture: THREE.DataTexture | null = null;
 
   if (block.resolvedTexture) {
@@ -174,9 +145,6 @@ export async function renderBlockEntity(
       );
       texture.magFilter = THREE.NearestFilter;
       texture.minFilter = THREE.NearestFilter;
-      // DataTexture stores pixels top-row-first (image convention).
-      // GLTF UVs also use V=0 at the top, so no flip is needed.
-      // flipY=true would incorrectly invert the texture vertically.
       texture.flipY = false;
       texture.needsUpdate = true;
     } catch (e) {
@@ -213,7 +181,6 @@ export async function renderBlockEntity(
     }
   }
 
-  // Apply the texture to all meshes in the scene.
   if (texture) {
     gltfScene.traverse((child: any) => {
       if (child.isMesh) {
@@ -221,6 +188,7 @@ export async function renderBlockEntity(
         const applyTexture = (mat: THREE.Material) => {
           const m = mat as THREE.MeshStandardMaterial;
           m.map = texture!;
+          m.side = THREE.DoubleSide;
           m.needsUpdate = true;
         };
         if (Array.isArray(mesh.material)) {
@@ -232,31 +200,39 @@ export async function renderBlockEntity(
     });
   }
 
-  // The GUI display.gui rotation encodes the camera orbit angles (same convention
-  // as the regular block renderer in render.ts). The geometry receives only
-  // scale (×16 to convert meter-scale → block space).
-  // Translation is applied to the camera position, not the model (matching render.ts).
   const guiTransform = block.display.gui;
   const scale = guiTransform.scale ?? [1, 1, 1];
   const guiRot = guiTransform.rotation ?? ([...DEFAULT_GUI_ROTATION] as [number, number, number]);
   const translation = guiTransform.translation ?? [0, 0, 0];
 
-  // Debug: Print GUI rotation values
+  const isBanner = block.blockName?.includes("banner");
+  const isBed = block.blockName?.includes("bed");
+
+  const adjustedTranslation = [...translation] as [number, number, number];
+  const adjustedRot = [...guiRot] as [number, number, number];
+  const adjustedScale = [...scale] as [number, number, number];
+
+  if (isBanner) {
+    adjustedTranslation[1] -= 8;
+    adjustedScale[0] *= 0.75;
+    adjustedRot[1] += 50;
+  }
+
+  if (isBed) {
+    adjustedRot[1] -= 45;
+  }
+
   Logger.debug(
     () =>
-      `[${block.blockName}] GUI rotation: [${guiRot[0]}, ${guiRot[1]}, ${guiRot[2]}], ` +
-      `translation: [${translation[0]}, ${translation[1]}, ${translation[2]}], ` +
-      `scale: [${scale[0]}, ${scale[1]}, ${scale[2]}]`,
+      `[${block.blockName}] GUI transform - rotation: [${adjustedRot[0]}, ${adjustedRot[1]}, ${adjustedRot[2]}], ` +
+      `translation: [${adjustedTranslation[0]}, ${adjustedTranslation[1]}, ${adjustedTranslation[2]}], ` +
+      `scale: [${adjustedScale[0]}, ${adjustedScale[1]}, ${adjustedScale[2]}]`,
   );
 
-  // Scale ×16: GLTF meter-scale → 16-unit block space.
-  // GUI scale is NOT applied to geometry - it's handled via camera zoom (matching render.ts).
   gltfScene.scale.set(GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE);
-  // Model stays centered at origin; translation is applied to camera instead.
   gltfScene.position.set(0, 0, 0);
 
-  // Match the camera zoom formula from render.ts.
-  camera.zoom = (1 / vecDistance(DEFAULT_GUI_SCALE)) * (scale[0] / DEFAULT_GUI_SCALE[0]);
+  camera.zoom = (1 / vecDistance(DEFAULT_GUI_SCALE)) * (adjustedScale[0] / DEFAULT_GUI_SCALE[0]);
   camera.updateProjectionMatrix();
 
   scene.add(gltfScene);
@@ -269,30 +245,20 @@ export async function renderBlockEntity(
   do {
     Logger.trace(() => `Frame[${block.animationCurrentTick}] started for ${block.blockName}`);
 
-    // Camera orbits using the GUI rotation angles — same formula as render.ts.
-    // rx = elevation (rotation[0]), ry = horizontal orbit (rotation[1] + 90°).
-    const rx = guiRot[0] * THREE.MathUtils.DEG2RAD;
-    const ry = (guiRot[1] + 90) * THREE.MathUtils.DEG2RAD;
+    const rx = adjustedRot[0] * THREE.MathUtils.DEG2RAD;
+    const ry = (adjustedRot[1] + 90) * THREE.MathUtils.DEG2RAD;
 
     const hDist = distance * Math.cos(rx);
     camera.position.set(hDist * Math.sin(ry), distance * Math.sin(rx), hDist * Math.cos(ry));
 
-    // Apply translation to camera (matching render.ts behavior).
-    // Translation values from GUI are in block units (16 = 1 meter).
-    camera.translateX(-translation[0]);
-    camera.translateY(-translation[1]);
-    camera.translateZ(-translation[2]);
+    camera.lookAt(0, 0, 0);
+
+    camera.translateX(-adjustedTranslation[0]);
+    camera.translateY(-adjustedTranslation[1]);
+    camera.translateZ(-adjustedTranslation[2]);
 
     camera.updateMatrix();
     camera.updateProjectionMatrix();
-    camera.lookAt(0, 0, 0);
-
-    // Debug: Print final camera transformation
-    Logger.debug(
-      () =>
-        `[${block.blockName}] Camera pos: [${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}], ` +
-        `rx=${((rx * 180) / Math.PI).toFixed(1)}°, ry=${((ry * 180) / Math.PI).toFixed(1)}°`,
-    );
 
     renderer.renderer.render(scene, camera);
     putImageData(context, canvasContext, tempBuffer, pixels, data, width, height);

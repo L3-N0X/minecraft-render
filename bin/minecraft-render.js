@@ -30,6 +30,7 @@ program
   .option("-S, --no-shade", "disable shading for all elements")
   .option("-D, --debug-models", "save model JSON files for debugging")
   .option("-G, --render-no-gui", "render models even if they have no gui display defined")
+  .option("-j, --json", "output blocks.json and items.json manifest files")
   .version(JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url))).version)
   .parse(process.argv);
 
@@ -78,6 +79,39 @@ async function Main() {
   }
 
   console.log(`\nRendering completed! Output folder: "${folder}"`);
+
+  if (options.json) {
+    await generateJsonManifests(minecraft, folder);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSON Manifest Generation
+// ---------------------------------------------------------------------------
+
+async function generateJsonManifests(minecraft, folder) {
+  console.log("\nGenerating JSON manifests...");
+
+  const [blockModels, itemBlockModels, specialModels, spriteModels] = await Promise.all([
+    minecraft.getBlockList(),
+    minecraft.getItemBlockModelList(),
+    minecraft.getSpecialItemList(),
+    minecraft.getItemSpriteList(),
+  ]);
+
+  const allBlocks = new Set();
+  blockModels.forEach((m) => allBlocks.add(m.blockName));
+  itemBlockModels.forEach((m) => allBlocks.add(m.blockName));
+  specialModels.forEach((m) => allBlocks.add(m.blockName));
+
+  const blockNames = Array.from(allBlocks).sort();
+  const itemNames = spriteModels.map((m) => m.blockName).sort();
+
+  await fs.promises.writeFile(path.join(folder, "blocks.json"), JSON.stringify(blockNames));
+  console.log(`blocks.json: ${blockNames.length} entries`);
+
+  await fs.promises.writeFile(path.join(folder, "items.json"), JSON.stringify(itemNames));
+  console.log(`items.json: ${itemNames.length} entries`);
 }
 
 // ---------------------------------------------------------------------------
