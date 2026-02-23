@@ -213,13 +213,20 @@ export async function renderBlockEntity(
   const adjustedScale = [...scale] as [number, number, number];
 
   if (isBanner) {
-    adjustedTranslation[1] -= 8;
-    adjustedScale[0] *= 0.75;
+    adjustedTranslation[1] -= 10;
+    adjustedScale[0] *= 1.5;
+    adjustedScale[1] *= 1.5;
+    adjustedScale[2] *= 1.5;
     adjustedRot[1] += 50;
   }
 
   if (isBed) {
-    adjustedRot[1] -= 45;
+    adjustedTranslation[0] -= 4;
+    adjustedTranslation[2] -= 8;
+    adjustedScale[0] *= 1.7;
+    adjustedScale[1] *= 1.7;
+    adjustedScale[2] *= 1.7;
+    adjustedRot[1] -= 50;
   }
 
   Logger.debug(
@@ -229,11 +236,36 @@ export async function renderBlockEntity(
       `scale: [${adjustedScale[0]}, ${adjustedScale[1]}, ${adjustedScale[2]}]`,
   );
 
-  gltfScene.scale.set(GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE, GLTF_TO_BLOCK_SCALE);
-  gltfScene.position.set(0, 0, 0);
+  // Apply transformations to the MODEL, not the camera.
+  // This keeps the camera frustum centered on the model and prevents clipping.
+  // Scale: GLTF meter-scale (×16) + GUI scale adjustment
+  gltfScene.scale.set(
+    adjustedScale[0] * GLTF_TO_BLOCK_SCALE,
+    adjustedScale[1] * GLTF_TO_BLOCK_SCALE,
+    adjustedScale[2] * GLTF_TO_BLOCK_SCALE,
+  );
 
-  camera.zoom = (1 / vecDistance(DEFAULT_GUI_SCALE)) * (adjustedScale[0] / DEFAULT_GUI_SCALE[0]);
+  // Translation: Apply GUI translation directly to the model position
+  gltfScene.position.set(adjustedTranslation[0], adjustedTranslation[1], adjustedTranslation[2]);
+
+  // --- DEBUG LOGS FOR CLIPPING ---
+  const bbox = new THREE.Box3().setFromObject(gltfScene);
+  Logger.debug(
+    () =>
+      `[${block.blockName}] Bounding Box: min=[${bbox.min.x.toFixed(2)}, ${bbox.min.y.toFixed(2)}, ${bbox.min.z.toFixed(2)}], max=[${bbox.max.x.toFixed(2)}, ${bbox.max.y.toFixed(2)}, ${bbox.max.z.toFixed(2)}]`,
+  );
+  Logger.debug(() => `[${block.blockName}] Camera distance setting: ${distance}`);
+  // -------------------------------
+
+  // The default zoom is 1 / vecDistance(DEFAULT_GUI_SCALE)
+  // We don't want to dynamically adjust zoom based on bounding box anymore,
+  // because that counteracts the manual scale adjustments.
+  // We just use the default zoom, and let the manual scale adjustments do their job.
+  camera.zoom = 1 / vecDistance([0.5, 0.5, 0.5]);
+  Logger.debug(() => `[${block.blockName}] Camera Zoom: ${camera.zoom.toFixed(4)}`);
+
   camera.updateProjectionMatrix();
+  camera.frustumCulled = false;
 
   scene.add(gltfScene);
 
@@ -248,17 +280,22 @@ export async function renderBlockEntity(
     const rx = adjustedRot[0] * THREE.MathUtils.DEG2RAD;
     const ry = (adjustedRot[1] + 90) * THREE.MathUtils.DEG2RAD;
 
-    const hDist = distance * Math.cos(rx);
-    camera.position.set(hDist * Math.sin(ry), distance * Math.sin(rx), hDist * Math.cos(ry));
+    const camDistance = 100; // Use a larger distance to prevent near-plane clipping
+    const hDist = camDistance * Math.cos(rx);
+    camera.position.set(hDist * Math.sin(ry), camDistance * Math.sin(rx), hDist * Math.cos(ry));
 
     camera.lookAt(0, 0, 0);
-
-    camera.translateX(-adjustedTranslation[0]);
-    camera.translateY(-adjustedTranslation[1]);
-    camera.translateZ(-adjustedTranslation[2]);
-
     camera.updateMatrix();
     camera.updateProjectionMatrix();
+
+    // --- DEBUG LOGS FOR CLIPPING ---
+    const camPos = camera.position;
+    const distToOrigin = camPos.length();
+    Logger.debug(
+      () =>
+        `[${block.blockName}] Camera Position: [${camPos.x.toFixed(2)}, ${camPos.y.toFixed(2)}, ${camPos.z.toFixed(2)}], Distance to origin: ${distToOrigin.toFixed(2)}`,
+    );
+    // -------------------------------
 
     renderer.renderer.render(scene, camera);
     putImageData(context, canvasContext, tempBuffer, pixels, data, width, height);
