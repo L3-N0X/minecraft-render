@@ -13,7 +13,7 @@ program
   .option("-d, --distance [distance]", "distance between camera and block", 20)
   .option(
     "--type <type>",
-    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "special" (special block entities like beds, chests, heads)',
+    'type of models to render: "all" (default, renders both items and blocks), "items" (2-D pixel-art sprites), "blocks" (3-D block models), "blockentity" (blockentity block entities like beds, chests, heads)',
     "all",
   )
   .option(
@@ -54,27 +54,24 @@ async function Main() {
     renderNoGui: options.renderNoGui,
   };
 
+  const itemsFolder = path.join(folder, "items");
+  const blocksFolder = path.join(folder, "blocks");
+  await mkdirp(itemsFolder);
+  await mkdirp(blocksFolder);
   if (options.type === "all") {
-    // Render item sprites first, then 3-D block models.
-    const itemsFolder = path.join(folder, "items");
-    const blocksFolder = path.join(folder, "blocks");
-    await mkdirp(itemsFolder);
-    await mkdirp(blocksFolder);
     await renderItemSprites(minecraft, itemsFolder, rendererOptions);
-    await renderSpecialItems(minecraft, itemsFolder, rendererOptions);
-    await render3DModels(minecraft, blocksFolder, rendererOptions);
+    await renderBlockModels(minecraft, blocksFolder, rendererOptions);
+    await renderBlockEntities(minecraft, blocksFolder, rendererOptions);
   } else if (options.type === "items") {
-    await mkdirp(folder);
-    await renderItemSprites(minecraft, folder, rendererOptions);
+    await renderItemSprites(minecraft, itemsFolder, rendererOptions);
   } else if (options.type === "blocks") {
-    await mkdirp(folder);
-    await render3DModels(minecraft, folder, rendererOptions);
-    await renderSpecialItems(minecraft, folder, rendererOptions);
-  } else if (options.type === "special") {
-    await mkdirp(folder);
-    await renderSpecialItems(minecraft, folder, rendererOptions);
+    await renderBlockModels(minecraft, blocksFolder, rendererOptions);
+  } else if (options.type === "blockentity") {
+    await renderBlockEntities(minecraft, blocksFolder, rendererOptions);
   } else {
-    console.error(`Unknown --type "${options.type}". Valid values: all, blocks, items, special`);
+    console.error(
+      `Unknown --type "${options.type}". Valid values: all, blocks, items, blockentity`,
+    );
     process.exit(1);
   }
 
@@ -92,17 +89,17 @@ async function Main() {
 async function generateJsonManifests(minecraft, folder) {
   console.log("\nGenerating JSON manifests...");
 
-  const [blockModels, itemBlockModels, specialModels, spriteModels] = await Promise.all([
+  const [blockModels, itemBlockModels, blockentityModels, spriteModels] = await Promise.all([
     minecraft.getBlockList(),
     minecraft.getItemBlockModelList(),
-    minecraft.getSpecialItemList(),
+    minecraft.getBlockEntityItemList(),
     minecraft.getItemSpriteList(),
   ]);
 
   const allBlocks = new Set();
   blockModels.forEach((m) => allBlocks.add(m.blockName));
   itemBlockModels.forEach((m) => allBlocks.add(m.blockName));
-  specialModels.forEach((m) => allBlocks.add(m.blockName));
+  blockentityModels.forEach((m) => allBlocks.add(m.blockName));
 
   const blockNames = Array.from(allBlocks).sort();
   const itemNames = spriteModels.map((m) => m.blockName).sort();
@@ -161,21 +158,21 @@ async function renderItemSprites(minecraft, outputFolder, rendererOptions) {
 }
 
 // ---------------------------------------------------------------------------
-// Special Entity Item Rendering
+// BlockEntity Entity Item Rendering
 // ---------------------------------------------------------------------------
 
-async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
-  console.log("Loading special items list…");
-  const allModels = await minecraft.getSpecialItemList();
+async function renderBlockEntities(minecraft, outputFolder, rendererOptions) {
+  console.log("Loading blockentity items list…");
+  const allModels = await minecraft.getBlockEntityItemList();
   const models = filterByRegex(options.filter, allModels);
 
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
   const total = models.length.toString().padStart(padSize, "0");
 
-  const specialOutputFolder = outputFolder;
-  await mkdirp(specialOutputFolder);
+  const blockentityOutputFolder = outputFolder;
+  await mkdirp(blockentityOutputFolder);
 
-  console.log(`Rendering ${models.length} special item(s) → "${specialOutputFolder}"\n`);
+  console.log(`Rendering ${models.length} blockentity item(s) → "${blockentityOutputFolder}"\n`);
 
   let i = 0;
   let rendered = 0;
@@ -185,7 +182,7 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
     const j = (++i).toString().padStart(padSize, "0");
 
     if (options.debugModels) {
-      const modelPath = path.join(specialOutputFolder, block.blockName + ".json");
+      const modelPath = path.join(blockentityOutputFolder, block.blockName + ".json");
       await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
     }
 
@@ -195,21 +192,21 @@ async function renderSpecialItems(minecraft, outputFolder, rendererOptions) {
       continue;
     }
 
-    const filePath = path.join(specialOutputFolder, block.blockName + ".png");
+    const filePath = path.join(blockentityOutputFolder, block.blockName + ".png");
     await fs.promises.writeFile(filePath, block.buffer);
 
     console.log(`[${j} / ${total}] OK    ${block.blockName}`);
     rendered++;
   }
 
-  console.log(`\nSpecial items: ${rendered} rendered, ${skipped} skipped.`);
+  console.log(`\nBlockEntity items: ${rendered} rendered, ${skipped} skipped.`);
 }
 
 // ---------------------------------------------------------------------------
 // 3-D block model rendering
 // ---------------------------------------------------------------------------
 
-async function render3DModels(minecraft, outputFolder, rendererOptions) {
+async function renderBlockModels(minecraft, outputFolder, rendererOptions) {
   console.log("Loading blocks list…");
 
   // Get both explicit block references and items that resolve to 3D block models

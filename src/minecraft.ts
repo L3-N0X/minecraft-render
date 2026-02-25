@@ -9,7 +9,7 @@ import type {
   Renderer,
   RendererOptions,
   SpriteRenderer,
-  SpecialModelInfo,
+  BlockEntityModelInfo,
 } from "./utils/types.js";
 import merge from "lodash/merge.js";
 import * as fs from "fs";
@@ -54,7 +54,7 @@ function isBlockModel(model: BlockModel): boolean {
   return false;
 }
 
-function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
+function extractBlockEntityModel(modelNode: any): BlockEntityModelInfo | null {
   if (!modelNode) return null;
 
   if (modelNode.type === "minecraft:special") {
@@ -63,8 +63,8 @@ function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
 
     const baseModel = modelNode.base?.replace(/^minecraft:/, "");
 
-    const result: SpecialModelInfo = {
-      specialType: innerModel.type,
+    const result: BlockEntityModelInfo = {
+      blockEntityType: innerModel.type,
       baseModel: baseModel || "",
     };
 
@@ -79,14 +79,14 @@ function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
   // Handle select type - check fallback first, then cases
   if (modelNode.type === "minecraft:select") {
     if (modelNode.fallback) {
-      const fallbackResult = extractSpecialModel(modelNode.fallback);
+      const fallbackResult = extractBlockEntityModel(modelNode.fallback);
       if (fallbackResult) return fallbackResult;
     }
 
     if (modelNode.cases && Array.isArray(modelNode.cases)) {
       for (const caseObj of modelNode.cases) {
         if (caseObj.model) {
-          const caseResult = extractSpecialModel(caseObj.model);
+          const caseResult = extractBlockEntityModel(caseObj.model);
           if (caseResult) return caseResult;
         }
       }
@@ -96,12 +96,12 @@ function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
   // Handle condition type - check on_false first (non-active state), then on_true
   if (modelNode.type === "minecraft:condition") {
     if (modelNode.on_false) {
-      const falseResult = extractSpecialModel(modelNode.on_false);
+      const falseResult = extractBlockEntityModel(modelNode.on_false);
       if (falseResult) return falseResult;
     }
 
     if (modelNode.on_true) {
-      const trueResult = extractSpecialModel(modelNode.on_true);
+      const trueResult = extractBlockEntityModel(modelNode.on_true);
       if (trueResult) return trueResult;
     }
   }
@@ -109,7 +109,7 @@ function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
   // Handle composite type - check each model in the array
   if (modelNode.type === "minecraft:composite" && Array.isArray(modelNode.models)) {
     for (const subModel of modelNode.models) {
-      const subResult = extractSpecialModel(subModel);
+      const subResult = extractBlockEntityModel(subModel);
       if (subResult) return subResult;
     }
   }
@@ -118,7 +118,7 @@ function extractSpecialModel(modelNode: any): SpecialModelInfo | null {
   if (modelNode.type === "minecraft:range_dispatch" && Array.isArray(modelNode.cases)) {
     for (const caseObj of modelNode.cases) {
       if (caseObj.model) {
-        const caseResult = extractSpecialModel(caseObj.model);
+        const caseResult = extractBlockEntityModel(caseObj.model);
         if (caseResult) return caseResult;
       }
     }
@@ -242,7 +242,7 @@ export class Minecraft {
           let modelPath = itemDefinition.model.model;
           let model_type = itemDefinition.model.type;
 
-          // Skip special types here, they are handled in getSpecialItemList
+          // Skip blockentity types here, they are handled in getBlockEntityItemList
           if (model_type === "minecraft:special") {
             continue;
           }
@@ -299,7 +299,7 @@ export class Minecraft {
         let modelPath = itemDefinition.model.model;
         let model_type = itemDefinition.model.type;
 
-        // Skip special types - they are handled separately
+        // Skip blockentity types - they are handled separately
         if (model_type === "minecraft:special") {
           continue;
         }
@@ -354,7 +354,7 @@ export class Minecraft {
         let modelPath = itemDefinition.model.model;
         let model_type = itemDefinition.model.type;
 
-        // Skip special types - they are handled separately
+        // Skip blockentity types - they are handled separately
         if (model_type === "minecraft:special") {
           continue;
         }
@@ -391,12 +391,12 @@ export class Minecraft {
     return models;
   }
 
-  async getSpecialItemList(): Promise<BlockModel[]> {
+  async getBlockEntityItemList(): Promise<BlockModel[]> {
     // Get all item names
     const items = await this.getItemNameList();
     const models: BlockModel[] = [];
 
-    // Define GLTF lookup table mapping special model types to GLTF files
+    // Define GLTF lookup table mapping blockentity model types to GLTF files
     const gltfLookup: { [key: string]: string } = {
       "minecraft:bed": "bed.gltf",
       "minecraft:chest": "chest.gltf",
@@ -428,70 +428,78 @@ export class Minecraft {
 
         if (!itemDefinition.model) continue;
 
-        // Extract special model info
-        const specialInfo = extractSpecialModel(itemDefinition.model);
-        if (!specialInfo) continue;
+        // Extract blockentity model info
+        const blockEntityInfo = extractBlockEntityModel(itemDefinition.model);
+        if (!blockEntityInfo) continue;
 
         // Load the base model to get display transformations
         let baseModel: BlockModel | null = null;
-        if (specialInfo.baseModel) {
+        if (blockEntityInfo.baseModel) {
           try {
-            baseModel = await this.getModel(specialInfo.baseModel);
+            baseModel = await this.getModel(blockEntityInfo.baseModel);
           } catch (e) {
             // If base model fails to load, continue without transforms
-            Logger.warn(() => `Could not load base model for ${item}: ${specialInfo.baseModel}`);
+            Logger.warn(
+              () => `Could not load base model for ${item}: ${blockEntityInfo.baseModel}`,
+            );
           }
         }
 
         // Determine GLTF path
         let gltfFileName = "";
-        if (specialInfo.specialType === "minecraft:head" && specialInfo.kind) {
-          // Handle head types specially
-          gltfFileName = headGltfLookup[specialInfo.kind] || "head_skeleton.gltf";
-        } else if (specialInfo.specialType === "minecraft:chest" && specialInfo.texture) {
-          // Handle chest types specially based on texture
-          if (specialInfo.texture === "trapped") {
+        if (blockEntityInfo.blockEntityType === "minecraft:head" && blockEntityInfo.kind) {
+          // Handle head types blockentityly
+          gltfFileName = headGltfLookup[blockEntityInfo.kind] || "head_skeleton.gltf";
+        } else if (
+          blockEntityInfo.blockEntityType === "minecraft:chest" &&
+          blockEntityInfo.texture
+        ) {
+          // Handle chest types blockentityly based on texture
+          if (blockEntityInfo.texture === "trapped") {
             gltfFileName = "trapped_chest.gltf";
-          } else if (specialInfo.texture === "ender") {
+          } else if (blockEntityInfo.texture === "ender") {
             gltfFileName = "ender_chest.gltf";
           } else {
             // normal or christmas chests use regular chest.gltf
             gltfFileName = "chest.gltf";
           }
         } else {
-          gltfFileName = gltfLookup[specialInfo.specialType] || "";
+          gltfFileName = gltfLookup[blockEntityInfo.blockEntityType] || "";
         }
 
         if (!gltfFileName) {
-          // Log as missing if no GLTF file found for this special type
-          Logger.warn(() => `Missing GLTF for ${specialInfo.specialType} [${item}]`);
+          // Log as missing if no GLTF file found for this blockentity type
+          Logger.warn(() => `Missing GLTF for ${blockEntityInfo.blockEntityType} [${item}]`);
           continue;
         }
 
         // Construct the GLTF path
         const gltfPath = `./assets/${gltfFileName}`;
 
-        // Resolve texture path based on special type
+        // Resolve texture path based on blockentity type
         let resolvedTexture: string | undefined;
-        if (specialInfo.texture) {
-          if (specialInfo.specialType === "minecraft:bed") {
-            resolvedTexture = `entity/bed/${specialInfo.texture.replace(/^minecraft:/, "")}`;
-          } else if (specialInfo.specialType === "minecraft:chest") {
-            resolvedTexture = `entity/chest/${specialInfo.texture.replace(/^minecraft:/, "")}`;
-          } else if (specialInfo.specialType === "minecraft:shulker_box") {
-            resolvedTexture = `entity/shulker/${specialInfo.texture.replace(/^minecraft:/, "")}`;
-          } else if (specialInfo.specialType === "minecraft:head") {
-            if (specialInfo.texture) {
+        if (blockEntityInfo.texture) {
+          if (blockEntityInfo.blockEntityType === "minecraft:bed") {
+            resolvedTexture = `entity/bed/${blockEntityInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (blockEntityInfo.blockEntityType === "minecraft:chest") {
+            resolvedTexture = `entity/chest/${blockEntityInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (blockEntityInfo.blockEntityType === "minecraft:shulker_box") {
+            resolvedTexture = `entity/shulker/${blockEntityInfo.texture.replace(/^minecraft:/, "")}`;
+          } else if (blockEntityInfo.blockEntityType === "minecraft:head") {
+            if (blockEntityInfo.texture) {
               // Use custom texture if provided
-              resolvedTexture = specialInfo.texture.replace(/^minecraft:/, "");
+              resolvedTexture = blockEntityInfo.texture.replace(/^minecraft:/, "");
             } else {
               // Use default texture based on kind
-              resolvedTexture = `entity/${specialInfo.kind || "skeleton"}/${specialInfo.kind || "skeleton"}`;
+              resolvedTexture = `entity/${blockEntityInfo.kind || "skeleton"}/${blockEntityInfo.kind || "skeleton"}`;
             }
-          } else if (specialInfo.specialType === "minecraft:banner" && specialInfo.color) {
-            resolvedTexture = `entity/banner/${specialInfo.color}`;
+          } else if (
+            blockEntityInfo.blockEntityType === "minecraft:banner" &&
+            blockEntityInfo.color
+          ) {
+            resolvedTexture = `entity/banner/${blockEntityInfo.color}`;
           }
-        } else if (specialInfo.specialType === "minecraft:head" && specialInfo.kind) {
+        } else if (blockEntityInfo.blockEntityType === "minecraft:head" && blockEntityInfo.kind) {
           // Map head kind to its actual texture path in the jar
           const headTexturePaths: { [key: string]: string } = {
             skeleton: "entity/skeleton/skeleton",
@@ -503,13 +511,14 @@ export class Minecraft {
             player: "entity/player/wide/steve",
           };
           resolvedTexture =
-            headTexturePaths[specialInfo.kind] ?? `entity/${specialInfo.kind}/${specialInfo.kind}`;
+            headTexturePaths[blockEntityInfo.kind] ??
+            `entity/${blockEntityInfo.kind}/${blockEntityInfo.kind}`;
         }
 
         // Create the BlockModel with all required information
         const model: BlockModel = {
           blockName: item,
-          specialType: specialInfo.specialType,
+          blockentityType: blockEntityInfo.blockEntityType,
           resolvedTexture: resolvedTexture,
           gltfPath: gltfPath,
         };
@@ -525,7 +534,7 @@ export class Minecraft {
         // Ignore errors for individual items
         Logger.warn(
           () =>
-            `Could not process special item ${item}: ${e instanceof Error ? e.message : String(e)}`,
+            `Could not process blockentity item ${item}: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
     }

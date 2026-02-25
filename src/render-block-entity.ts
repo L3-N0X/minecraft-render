@@ -76,7 +76,7 @@ export async function renderBlockEntity(
   const resultBlock = block as BlockModel & { buffer: Buffer; skip?: string };
 
   if (!block.gltfPath) {
-    resultBlock.skip = "no gltfPath for special model";
+    resultBlock.skip = "no gltfPath for blockentity model";
     return resultBlock;
   }
 
@@ -89,8 +89,6 @@ export async function renderBlockEntity(
   const width = options.width || 1000;
   const height = options.height || 1000;
   const distance = options.distance || 20;
-
-  Logger.trace(() => `Started rendering block entity ${resultBlock.blockName}`);
 
   if (typeof block.animationCurrentTick === "undefined") {
     block.animationCurrentTick = 0;
@@ -207,26 +205,64 @@ export async function renderBlockEntity(
 
   const isBanner = block.blockName?.includes("banner");
   const isBed = block.blockName?.includes("bed");
+  const isHead = block.blockName?.includes("head") || block.blockName?.includes("skull");
+  const isDragonHead = block.blockName?.includes("dragon_head");
+  const isDecoratedPot = block.blockName?.includes("decorated_pot");
+  const isChest = block.blockName?.includes("chest");
+  const isShulker = block.blockName?.includes("shulker");
+  const isCopperStatue = block.blockName?.includes("copper_golem_statue");
 
   const adjustedTranslation = [...translation] as [number, number, number];
   const adjustedRot = [...guiRot] as [number, number, number];
   const adjustedScale = [...scale] as [number, number, number];
 
   if (isBanner) {
-    adjustedTranslation[1] -= 10;
-    adjustedScale[0] *= 1.5;
-    adjustedScale[1] *= 1.5;
-    adjustedScale[2] *= 1.5;
+    adjustedTranslation[1] -= 7.1;
+    adjustedScale[0] *= 0.865;
+    adjustedScale[1] *= 0.865;
+    adjustedScale[2] *= 0.865;
     adjustedRot[1] += 50;
   }
 
   if (isBed) {
-    adjustedTranslation[0] -= 4;
-    adjustedTranslation[2] -= 8;
-    adjustedScale[0] *= 1.7;
-    adjustedScale[1] *= 1.7;
-    adjustedScale[2] *= 1.7;
+    adjustedTranslation[0] -= 6.8;
+    adjustedTranslation[2] -= 11.2;
+    adjustedScale[0] *= 1.3;
+    adjustedScale[1] *= 1.3;
+    adjustedScale[2] *= 1.3;
     adjustedRot[1] -= 50;
+  }
+  if (isHead) {
+    adjustedTranslation[0] += 12.5;
+    adjustedTranslation[1] += 1.3;
+    adjustedTranslation[2] -= 12.5;
+    adjustedScale[0] *= 1.3;
+    adjustedScale[1] *= 1.3;
+    adjustedScale[2] *= 1.3;
+  }
+  if (isDragonHead) {
+    adjustedScale[0] *= 0.75;
+    adjustedScale[1] *= 0.75;
+    adjustedScale[2] *= 0.75;
+    adjustedTranslation[1] += 0.5;
+    adjustedTranslation[2] += 4.5;
+  }
+  if (isDecoratedPot || isChest || isShulker) {
+    adjustedTranslation[0] += 10;
+    adjustedTranslation[1] += 1.7;
+    adjustedTranslation[2] -= 10;
+    adjustedScale[0] *= 1.285;
+    adjustedScale[1] *= 1.285;
+    adjustedScale[2] *= 1.285;
+  }
+
+  if (isCopperStatue) {
+    adjustedTranslation[0] += 12.5;
+    adjustedTranslation[1] += 0.3;
+    adjustedTranslation[2] -= 12.5;
+    adjustedScale[0] *= 1.3;
+    adjustedScale[1] *= 1.3;
+    adjustedScale[2] *= 1.3;
   }
 
   Logger.debug(
@@ -275,8 +311,6 @@ export async function renderBlockEntity(
   const data = new rawCanvas.ImageData(width, height);
 
   do {
-    Logger.trace(() => `Frame[${block.animationCurrentTick}] started for ${block.blockName}`);
-
     const rx = adjustedRot[0] * THREE.MathUtils.DEG2RAD;
     const ry = (adjustedRot[1] + 90) * THREE.MathUtils.DEG2RAD;
 

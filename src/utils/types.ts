@@ -2,9 +2,9 @@ import type * as THREE from "three";
 import type * as rawCanvas from "@napi-rs/canvas";
 import type gl from "gl";
 
-export interface SpecialModelInfo {
+export interface BlockEntityModelInfo {
   /** e.g. "minecraft:bed", "minecraft:chest", "minecraft:head" */
-  specialType: string;
+  blockEntityType: string;
   /** Resolved texture path relative to assets/minecraft/textures/, no .png */
   resolvedTexture?: string;
   /** The `base` model path (e.g. "item/white_bed") for transform lookup */
@@ -99,7 +99,7 @@ export interface BlockModel {
   elements?: Element[];
 
   // Block Entity extensions
-  specialType?: string; // e.g. "minecraft:bed", "minecraft:chest"
+  blockentityType?: string; // e.g. "minecraft:bed", "minecraft:chest"
   resolvedTexture?: string; // The resolved texture path for the entity
   gltfPath?: string; // Absolute path to the matching .gltf file in assets/
 }
