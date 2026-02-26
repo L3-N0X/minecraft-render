@@ -5,12 +5,31 @@ import type { BlockModel, RendererOptions } from "./utils/types.js";
 import type { Minecraft } from "./minecraft.js";
 import { Logger } from "./utils/logger.js";
 import { makeAnimatedPNG } from "./utils/apng.js";
-import { putImageData } from "./render.js";
+import { putImageData, updateLightRig } from "./render.js";
 import { distance as vecDistance } from "./utils/vector-math.js";
 import * as fs from "fs";
 import * as path from "path";
 
 const DEFAULT_GUI_ROTATION: [number, number, number] = [30, 225, 0];
+
+const BANNER_COLORS: { [key: string]: number } = {
+  white: 0xf9fffe,
+  orange: 0xf9801d,
+  magenta: 0xc74ebd,
+  light_blue: 0x3ab3da,
+  yellow: 0xfed83d,
+  lime: 0x80c71f,
+  pink: 0xf38baa,
+  gray: 0x474f52,
+  light_gray: 0x9d9d97,
+  cyan: 0x169c9c,
+  purple: 0x8932b8,
+  blue: 0x3c44aa,
+  brown: 0x835432,
+  green: 0x5e7c16,
+  red: 0xb02e26,
+  black: 0x1d1d21,
+};
 
 const DEFAULT_GUI_SCALE: [number, number, number] = [0.625, 0.625, 0.625];
 const GLTF_TO_BLOCK_SCALE = 16;
@@ -48,8 +67,8 @@ function ensureBrowserGlobals() {
 function stripGltfTextures(gltfData: any): any {
   const stripped = { ...gltfData, images: [], textures: [], samplers: [] };
   if (stripped.materials) {
-    stripped.materials = stripped.materials.map((m: any) => {
-      const clean = { ...m };
+    stripped.materials = stripped.materials.map((m: any, idx: number) => {
+      const clean = { ...m, name: `__mat_${idx}` };
       if (clean.pbrMetallicRoughness) {
         clean.pbrMetallicRoughness = { ...clean.pbrMetallicRoughness };
         delete clean.pbrMetallicRoughness.baseColorTexture;
@@ -97,17 +116,11 @@ export async function renderBlockEntity(
   ensureBrowserGlobals();
 
   let gltfScene: THREE.Group;
-  let embeddedImageBase64: string | null = null;
+  let gltfData: any;
 
   try {
     const absoluteGltfPath = path.resolve(block.gltfPath);
-    const gltfData = JSON.parse(await fs.promises.readFile(absoluteGltfPath, "utf-8"));
-
-    const firstImage = gltfData.images?.[0];
-    if (firstImage?.uri?.startsWith("data:image/")) {
-      const match = firstImage.uri.match(/^data:[^;]+;base64,(.+)$/s);
-      if (match) embeddedImageBase64 = match[1];
-    }
+    gltfData = JSON.parse(await fs.promises.readFile(absoluteGltfPath, "utf-8"));
 
     const strippedData = stripGltfTextures(gltfData);
 
@@ -125,78 +138,195 @@ export async function renderBlockEntity(
     return resultBlock;
   }
 
-  let texture: THREE.DataTexture | null = null;
+  const loadDataTexture = async (buffer: Buffer) => {
+    const image = await rawCanvas.loadImage(buffer);
+    const texCanvas = rawCanvas.createCanvas(image.width, image.height);
+    const ctx = texCanvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const imageData = ctx.getImageData(0, 0, image.width, image.height);
+    const texture = new THREE.DataTexture(
+      new Uint8Array(imageData.data),
+      image.width,
+      image.height,
+      THREE.RGBAFormat,
+    );
+    texture.magFilter = THREE.NearestFilter;
+    texture.minFilter = THREE.NearestFilter;
+    texture.flipY = false;
+    texture.needsUpdate = true;
+    return texture;
+  };
 
-  if (block.resolvedTexture) {
-    try {
-      const textureBuffer = await minecraft.getTextureFile(block.resolvedTexture);
-      const image = await rawCanvas.loadImage(textureBuffer);
-      const texCanvas = rawCanvas.createCanvas(image.width, image.height);
-      const ctx = texCanvas.getContext("2d");
-      ctx.drawImage(image, 0, 0);
-      const imageData = ctx.getImageData(0, 0, image.width, image.height);
-      texture = new THREE.DataTexture(
-        new Uint8Array(imageData.data),
-        image.width,
-        image.height,
-        THREE.RGBAFormat,
-      );
-      texture.magFilter = THREE.NearestFilter;
-      texture.minFilter = THREE.NearestFilter;
-      texture.flipY = false;
-      texture.needsUpdate = true;
-    } catch (e) {
-      Logger.warn(
-        () =>
-          `Failed to load resolved texture ${block.resolvedTexture} for ${block.blockName}: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  }
+  const texturesCount = gltfData.textures?.length || 0;
+  const loadedTextures: (THREE.DataTexture | null)[] = new Array(texturesCount).fill(null);
 
-  if (!texture && embeddedImageBase64) {
-    try {
-      const imgBuf = Buffer.from(embeddedImageBase64, "base64");
-      const image = await rawCanvas.loadImage(imgBuf);
-      const texCanvas = rawCanvas.createCanvas(image.width, image.height);
-      const ctx = texCanvas.getContext("2d");
-      ctx.drawImage(image, 0, 0);
-      const imageData = ctx.getImageData(0, 0, image.width, image.height);
-      texture = new THREE.DataTexture(
-        new Uint8Array(imageData.data),
-        image.width,
-        image.height,
-        THREE.RGBAFormat,
-      );
-      texture.magFilter = THREE.NearestFilter;
-      texture.minFilter = THREE.NearestFilter;
-      texture.flipY = false;
-      texture.needsUpdate = true;
-    } catch (e) {
-      Logger.warn(
-        () =>
-          `Failed to decode embedded GLTF texture for ${block.blockName}: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  }
+  for (let i = 0; i < texturesCount; i++) {
+    const texDef = gltfData.textures[i];
+    const texName = texDef.name;
+    let texture: THREE.DataTexture | null = null;
 
-  if (texture) {
-    gltfScene.traverse((child: any) => {
-      if (child.isMesh) {
-        const mesh = child as THREE.Mesh;
-        const applyTexture = (mat: THREE.Material) => {
-          const m = mat as THREE.MeshStandardMaterial;
-          m.map = texture!;
-          m.side = THREE.DoubleSide;
-          m.needsUpdate = true;
-        };
-        if (Array.isArray(mesh.material)) {
-          mesh.material.forEach(applyTexture);
-        } else {
-          applyTexture(mesh.material);
+    if (block.blockentityType === "minecraft:banner" && texName === "banner") {
+      try {
+        // 1. Load the base texture.
+        // We prefer 'entity/banner_base' from JAR if it exists (usually contains stand + grey cloth).
+        // If not, we MUST use the embedded texture from GLTF because it contains the wooden stand!
+        let baseImage: rawCanvas.Image | null = null;
+        try {
+          const baseBuf = await minecraft.getTextureFile("entity/banner_base");
+          baseImage = await rawCanvas.loadImage(baseBuf);
+        } catch (e) {
+          // Fallback: Use embedded texture from GLTF (it has the stand)
+          if (typeof texDef.source === "number" && gltfData.images?.[texDef.source]) {
+            const imgDef = gltfData.images[texDef.source];
+            if (imgDef.uri?.startsWith("data:image/")) {
+              const match = imgDef.uri.match(/^data:[^;]+;base64,(.+)$/s);
+              if (match) {
+                const buf = Buffer.from(match[1], "base64");
+                baseImage = await rawCanvas.loadImage(buf);
+              }
+            }
+          }
+
+          // If still no base image, try entity/banner/base as a last resort (will lack stand)
+          if (!baseImage) {
+            try {
+              const baseBuf = await minecraft.getTextureFile("entity/banner/base");
+              baseImage = await rawCanvas.loadImage(baseBuf);
+            } catch (e3) {}
+          }
         }
+
+        if (!baseImage) {
+          throw new Error("Could not find banner base texture in JAR or GLTF");
+        }
+
+        // 2. Load the base pattern texture (entity/banner/base) from JAR for tinting
+        let patternImage: rawCanvas.Image | null = null;
+        try {
+          const patternBuf = await minecraft.getTextureFile("entity/banner/base");
+          patternImage = await rawCanvas.loadImage(patternBuf);
+        } catch (e) {
+          Logger.warn(() => `Could not find banner pattern 'entity/banner/base' for tinting`);
+        }
+
+        const texCanvas = rawCanvas.createCanvas(baseImage.width, baseImage.height);
+        const ctx = texCanvas.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+
+        // Draw base texture (contains the stand and neutral cloth)
+        ctx.drawImage(baseImage, 0, 0);
+
+        if (patternImage) {
+          // Draw pattern tinted
+          const colorName = block.color || "white";
+          const colorHex = BANNER_COLORS[colorName] ?? 0xffffff;
+          const r = (colorHex >> 16) & 0xff;
+          const g = (colorHex >> 8) & 0xff;
+          const b = colorHex & 0xff;
+
+          const patternCanvas = rawCanvas.createCanvas(patternImage.width, patternImage.height);
+          const pCtx = patternCanvas.getContext("2d");
+          pCtx.imageSmoothingEnabled = false;
+          pCtx.drawImage(patternImage, 0, 0);
+
+          // Multiply blending for tinting.
+          // This will color the pattern while preserving its shading.
+          pCtx.globalCompositeOperation = "multiply";
+          pCtx.fillStyle = `rgb(${r},${g},${b})`;
+          pCtx.fillRect(0, 0, patternImage.width, patternImage.height);
+
+          // Mask with the pattern alpha to restore transparency
+          pCtx.globalCompositeOperation = "destination-in";
+          pCtx.drawImage(patternImage, 0, 0);
+
+          // Overlay tinted pattern onto base
+          ctx.drawImage(patternCanvas, 0, 0);
+        }
+
+        const imageData = ctx.getImageData(0, 0, baseImage.width, baseImage.height);
+        texture = new THREE.DataTexture(
+          new Uint8Array(imageData.data),
+          baseImage.width,
+          baseImage.height,
+          THREE.RGBAFormat,
+        );
+        texture.magFilter = THREE.NearestFilter;
+        texture.minFilter = THREE.NearestFilter;
+        texture.flipY = false;
+        texture.needsUpdate = true;
+      } catch (e) {
+        Logger.warn(() => `Failed to render banner texture for ${block.blockName}: ${e}`);
       }
-    });
+    }
+
+    if (!texture && block.resolvedTextures && texName && block.resolvedTextures[texName]) {
+      try {
+        const buf = await minecraft.getTextureFile(block.resolvedTextures[texName]);
+        texture = await loadDataTexture(buf);
+      } catch (e) {
+        Logger.warn(
+          () =>
+            `Failed to load resolved texture ${block.resolvedTextures![texName]} for ${block.blockName}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    if (!texture && block.resolvedTexture) {
+      try {
+        const buf = await minecraft.getTextureFile(block.resolvedTexture);
+        texture = await loadDataTexture(buf);
+      } catch (e) {
+        Logger.warn(
+          () =>
+            `Failed to load resolved texture ${block.resolvedTexture} for ${block.blockName}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+
+    if (!texture && typeof texDef.source === "number" && gltfData.images?.[texDef.source]) {
+      try {
+        const imgDef = gltfData.images[texDef.source];
+        if (imgDef.uri?.startsWith("data:image/")) {
+          const match = imgDef.uri.match(/^data:[^;]+;base64,(.+)$/s);
+          if (match) {
+            const buf = Buffer.from(match[1], "base64");
+            texture = await loadDataTexture(buf);
+          }
+        }
+      } catch (e) {
+        Logger.warn(
+          () =>
+            `Failed to decode embedded GLTF texture for ${block.blockName}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+    loadedTextures[i] = texture;
   }
+
+  gltfScene.traverse((child: any) => {
+    if (child.isMesh) {
+      const mesh = child as THREE.Mesh;
+      const applyTexture = (mat: THREE.Material) => {
+        const m = mat as THREE.MeshStandardMaterial;
+        const nameMatch = m.name.match(/^__mat_(\d+)$/);
+        if (nameMatch) {
+          const matIdx = parseInt(nameMatch[1], 10);
+          const origMat = gltfData.materials[matIdx];
+          const texIdx = origMat?.pbrMetallicRoughness?.baseColorTexture?.index;
+          if (typeof texIdx === "number" && loadedTextures[texIdx]) {
+            m.map = loadedTextures[texIdx];
+          }
+        }
+        m.side = THREE.DoubleSide;
+        m.needsUpdate = true;
+      };
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach(applyTexture);
+      } else {
+        applyTexture(mesh.material);
+      }
+    }
+  });
 
   const guiTransform = block.display.gui;
   const scale = guiTransform.scale ?? [1, 1, 1];
@@ -211,6 +341,7 @@ export async function renderBlockEntity(
   const isChest = block.blockName?.includes("chest");
   const isShulker = block.blockName?.includes("shulker");
   const isCopperStatue = block.blockName?.includes("copper_golem_statue");
+  const isShield = block.blockName?.includes("shield");
 
   const adjustedTranslation = [...translation] as [number, number, number];
   const adjustedRot = [...guiRot] as [number, number, number];
@@ -265,6 +396,18 @@ export async function renderBlockEntity(
     adjustedScale[2] *= 1.3;
   }
 
+  if (isShield) {
+    adjustedTranslation[0] -= 7.8;
+    adjustedTranslation[1] -= 7.5;
+    adjustedTranslation[2] -= 15;
+    adjustedScale[0] *= 1.28;
+    adjustedScale[1] *= 1.28;
+    adjustedScale[2] *= 1.28;
+    // adjustedRot[0] += 10;
+    adjustedRot[1] += 139;
+    adjustedRot[2] += 10;
+  }
+
   Logger.debug(
     () =>
       `[${block.blockName}] GUI transform - rotation: [${adjustedRot[0]}, ${adjustedRot[1]}, ${adjustedRot[2]}], ` +
@@ -313,14 +456,21 @@ export async function renderBlockEntity(
   do {
     const rx = adjustedRot[0] * THREE.MathUtils.DEG2RAD;
     const ry = (adjustedRot[1] + 90) * THREE.MathUtils.DEG2RAD;
+    const rz = adjustedRot[2] * THREE.MathUtils.DEG2RAD;
 
     const camDistance = 100; // Use a larger distance to prevent near-plane clipping
     const hDist = camDistance * Math.cos(rx);
     camera.position.set(hDist * Math.sin(ry), camDistance * Math.sin(rx), hDist * Math.cos(ry));
 
     camera.lookAt(0, 0, 0);
+    camera.rotateZ(rz);
     camera.updateMatrix();
     camera.updateProjectionMatrix();
+    if (isBanner) {
+      updateLightRig(camera, "banner_front");
+    } else {
+      updateLightRig(camera, block.gui_light || "side");
+    }
 
     // --- DEBUG LOGS FOR CLIPPING ---
     const camPos = camera.position;

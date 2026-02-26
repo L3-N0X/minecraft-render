@@ -100,7 +100,9 @@ export interface BlockModel {
 
   // Block Entity extensions
   blockentityType?: string; // e.g. "minecraft:bed", "minecraft:chest"
+  color?: string; // banner or other entity color
   resolvedTexture?: string; // The resolved texture path for the entity
+  resolvedTextures?: { [key: string]: string }; // Map of texture names to resolved paths
   gltfPath?: string; // Absolute path to the matching .gltf file in assets/
 }
 

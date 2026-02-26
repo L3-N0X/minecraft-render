@@ -61,13 +61,13 @@ async function Main() {
   if (options.type === "all") {
     await renderItemSprites(minecraft, itemsFolder, rendererOptions);
     await renderBlockModels(minecraft, blocksFolder, rendererOptions);
-    await renderBlockEntities(minecraft, blocksFolder, rendererOptions);
+    await renderBlockEntities(minecraft, itemsFolder, blocksFolder, rendererOptions);
   } else if (options.type === "items") {
     await renderItemSprites(minecraft, itemsFolder, rendererOptions);
   } else if (options.type === "blocks") {
     await renderBlockModels(minecraft, blocksFolder, rendererOptions);
   } else if (options.type === "blockentity") {
-    await renderBlockEntities(minecraft, blocksFolder, rendererOptions);
+    await renderBlockEntities(minecraft, itemsFolder, blocksFolder, rendererOptions);
   } else {
     console.error(
       `Unknown --type "${options.type}". Valid values: all, blocks, items, blockentity`,
@@ -161,7 +161,7 @@ async function renderItemSprites(minecraft, outputFolder, rendererOptions) {
 // BlockEntity Entity Item Rendering
 // ---------------------------------------------------------------------------
 
-async function renderBlockEntities(minecraft, outputFolder, rendererOptions) {
+async function renderBlockEntities(minecraft, itemsFolder, blocksFolder, rendererOptions) {
   console.log("Loading blockentity items list…");
   const allModels = await minecraft.getBlockEntityItemList();
   const models = filterByRegex(options.filter, allModels);
@@ -169,10 +169,7 @@ async function renderBlockEntities(minecraft, outputFolder, rendererOptions) {
   const padSize = Math.max(1, Math.ceil(Math.log10(models.length + 1)));
   const total = models.length.toString().padStart(padSize, "0");
 
-  const blockentityOutputFolder = outputFolder;
-  await mkdirp(blockentityOutputFolder);
-
-  console.log(`Rendering ${models.length} blockentity item(s) → "${blockentityOutputFolder}"\n`);
+  console.log(`Rendering ${models.length} blockentity item(s) → "${blocksFolder}" and "${itemsFolder}"\n`);
 
   let i = 0;
   let rendered = 0;
@@ -181,8 +178,11 @@ async function renderBlockEntities(minecraft, outputFolder, rendererOptions) {
   for await (const block of minecraft.renderBlockEntities(models, rendererOptions)) {
     const j = (++i).toString().padStart(padSize, "0");
 
+    const isItem = block.blockentityType === "minecraft:shield";
+    const targetFolder = isItem ? itemsFolder : blocksFolder;
+
     if (options.debugModels) {
-      const modelPath = path.join(blockentityOutputFolder, block.blockName + ".json");
+      const modelPath = path.join(targetFolder, block.blockName + ".json");
       await fs.promises.writeFile(modelPath, JSON.stringify(block, null, 2));
     }
 
@@ -192,7 +192,7 @@ async function renderBlockEntities(minecraft, outputFolder, rendererOptions) {
       continue;
     }
 
-    const filePath = path.join(blockentityOutputFolder, block.blockName + ".png");
+    const filePath = path.join(targetFolder, block.blockName + ".png");
     await fs.promises.writeFile(filePath, block.buffer);
 
     console.log(`[${j} / ${total}] OK    ${block.blockName}`);

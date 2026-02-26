@@ -34,7 +34,7 @@ const DEFAULT_ITEM_GUI: Transform = {
   scale: [1, 1, 1],
 };
 
-function updateLightRig(camera: THREE.Camera, guiLight: "side" | "front") {
+export function updateLightRig(camera: THREE.Camera, guiLight: "side" | "front" | "banner_front") {
   const rig = camera.children.find((c) => c.name === "light_rig");
   if (!rig) return;
 
@@ -49,11 +49,25 @@ function updateLightRig(camera: THREE.Camera, guiLight: "side" | "front") {
 
   if (guiLight === "front") {
     if (top) {
-      top.position.set(-1, 2, 3).normalize().multiplyScalar(D);
-      top.intensity = topIntensity;
+      top.position.set(-1, 2, 2).normalize().multiplyScalar(D);
+      top.intensity = 0.37;
     }
     if (left) {
-      left.intensity = 0.0;
+      left.intensity = 0.2;
+    }
+    if (right) {
+      right.intensity = 0.32;
+    }
+  } else if (guiLight === "banner_front") {
+    if (top) {
+      top.position.set(-1, 2, 2).normalize().multiplyScalar(D);
+      top.intensity = 0.27;
+    }
+    if (left) {
+      left.intensity = 0.19;
+    }
+    if (right) {
+      right.intensity = 0.46;
     }
   } else {
     if (top) {
@@ -368,12 +382,14 @@ export async function render(
 
     const ry =
       (guiRotationY + 270 + (block.gui_light === "front" ? 0 : 0)) * THREE.MathUtils.DEG2RAD;
+    const rz = gui.rotation[2] * THREE.MathUtils.DEG2RAD;
 
     const camDistance = 100; // Use a larger distance to prevent near-plane clipping
     const hDist = camDistance * Math.cos(rx);
     camera.position.set(hDist * Math.sin(ry), camDistance * Math.sin(rx), hDist * Math.cos(ry));
 
     camera.lookAt(0, 0, 0);
+    camera.rotateZ(rz);
     const translation = gui.translation || [0, 0, 0];
     camera.translateX(-translation[0]);
     camera.translateY(-translation[1]);

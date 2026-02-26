@@ -478,6 +478,7 @@ export class Minecraft {
 
         // Resolve texture path based on blockentity type
         let resolvedTexture: string | undefined;
+        let resolvedTextures: { [key: string]: string } | undefined;
         if (blockEntityInfo.texture) {
           if (blockEntityInfo.blockEntityType === "minecraft:bed") {
             resolvedTexture = `entity/bed/${blockEntityInfo.texture.replace(/^minecraft:/, "")}`;
@@ -497,8 +498,14 @@ export class Minecraft {
             blockEntityInfo.blockEntityType === "minecraft:banner" &&
             blockEntityInfo.color
           ) {
-            resolvedTexture = `entity/banner/${blockEntityInfo.color}`;
+            // Banner textures are handled in render-block-entity.ts via composite
+            resolvedTexture = undefined;
           }
+        } else if (blockEntityInfo.blockEntityType === "minecraft:decorated_pot") {
+          resolvedTextures = {
+            decorated_pot_base: "entity/decorated_pot/decorated_pot_base",
+            decorated_pot_side: "entity/decorated_pot/decorated_pot_side",
+          };
         } else if (blockEntityInfo.blockEntityType === "minecraft:head" && blockEntityInfo.kind) {
           // Map head kind to its actual texture path in the jar
           const headTexturePaths: { [key: string]: string } = {
@@ -519,7 +526,10 @@ export class Minecraft {
         const model: BlockModel = {
           blockName: item,
           blockentityType: blockEntityInfo.blockEntityType,
+          color: blockEntityInfo.color,
+          gui_light: itemDefinition.model.gui_light || baseModel?.gui_light,
           resolvedTexture: resolvedTexture,
+          resolvedTextures: resolvedTextures,
           gltfPath: gltfPath,
         };
 
