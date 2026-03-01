@@ -379,12 +379,13 @@ export async function renderBlockEntity(
     }
 
     if (isCopperStatue) {
-        adjustedTranslation[0] += 12.5;
-        adjustedTranslation[1] += 0.3;
-        adjustedTranslation[2] -= 12.5;
+        adjustedTranslation[0] += 13.5;
+        adjustedTranslation[1] += 1.3;
+        adjustedTranslation[2] -= 13.5;
         adjustedScale[0] *= 1.3;
         adjustedScale[1] *= 1.3;
         adjustedScale[2] *= 1.3;
+        adjustedRot[2] += 180;
     }
 
     if (isShield) {
