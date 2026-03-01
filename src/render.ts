@@ -514,6 +514,7 @@ export async function constructTextureMaterial(
   face: Face,
   element: Element,
   direction: string,
+  side: THREE.Side = THREE.FrontSide,
 ) {
   const { textureCache, animatedCache, options } = minecraft.getRenderer()!;
 
@@ -665,7 +666,7 @@ export async function constructTextureMaterial(
     emissive: options.useEmissive && !useShade ? 0xffffff : 0x000000,
     emissiveIntensity: options.useEmissive && !useShade ? 1 : 0,
     alphaTest: 0.05,
-    side: THREE.FrontSide,
+    side: side,
   });
 }
 
@@ -679,10 +680,17 @@ async function constructBlockMaterial(
     return [];
   }
 
+  // Detect if the element is "inside-out" (has an odd number of inverted axes)
+  // or if the model designer indicated it should be shown as interior
+  const from = element.from || [0, 0, 0];
+  const to = element.to || [16, 16, 16];
+  const inversions = (from[0] > to[0] ? 1 : 0) + (from[1] > to[1] ? 1 : 0) + (from[2] > to[2] ? 1 : 0);
+  const side = inversions % 2 === 1 ? THREE.DoubleSide : THREE.FrontSide;
+
   return <any>(
     await Promise.all(
       MATERIAL_FACE_ORDER.map((direction) =>
-        decodeFace(direction, element?.faces?.[direction], block, element, minecraft),
+        decodeFace(direction, element?.faces?.[direction], block, element, minecraft, side),
       ),
     )
   );
@@ -694,6 +702,7 @@ async function decodeFace(
   block: BlockModel,
   element: Element,
   minecraft: Minecraft,
+  side: THREE.Side = THREE.FrontSide,
 ): Promise<THREE.Material> {
   if (!face) {
     return TRANSPARENT_MATERIAL;
@@ -715,6 +724,7 @@ async function decodeFace(
     face!,
     element,
     direction,
+    side,
   );
 }
 

@@ -2,9 +2,9 @@ import { Vector } from './types.js';
 
 export function size(from: Vector, to: Vector) {
   return [
-    to[0] - from[0],
-    to[1] - from[1],
-    to[2] - from[2]
+    Math.abs(to[0] - from[0]),
+    Math.abs(to[1] - from[1]),
+    Math.abs(to[2] - from[2])
   ] as const;
 }
 
