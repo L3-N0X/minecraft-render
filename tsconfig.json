@@ -11,8 +11,8 @@
         "strict": true,
         "experimentalDecorators": true,
         "emitDecoratorMetadata": true,
-        "moduleResolution": "NodeNext",
+        "moduleResolution": "NodeNext"
     },
     "include": ["src/**/*.ts"],
-    "exclude": ["node_modules", "dist"],
+    "exclude": ["node_modules", "dist"]
 }
