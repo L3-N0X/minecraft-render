@@ -396,6 +396,7 @@ export async function renderBlockEntity(
     const isShulker = block.blockName?.includes('shulker')
     const isCopperStatue = block.blockName?.includes('copper_golem_statue')
     const isShield = block.blockName?.includes('shield')
+    const isConduit = block.blockName?.includes('conduit')
 
     const adjustedTranslation = [...translation] as [number, number, number]
     const adjustedRot = [...guiRot] as [number, number, number]
@@ -461,6 +462,14 @@ export async function renderBlockEntity(
         // adjustedRot[0] += 10;
         adjustedRot[1] += 139
         adjustedRot[2] += 10
+    }
+
+    if (isConduit) {
+        adjustedTranslation[1] -= 10.4
+        adjustedScale[0] *= 1.3
+        adjustedScale[1] *= 1.3
+        adjustedScale[2] *= 1.3
+        adjustedRot[1] += 90
     }
 
     Logger.debug(

@@ -16,8 +16,6 @@ import type {
     BlockEntityModelInfo,
 } from './utils/types.js'
 import merge from 'lodash/merge.js'
-import * as fs from 'fs'
-import * as path from 'path'
 
 /**
  * Checks if a resolved BlockModel represents a 3D block model
@@ -649,6 +647,10 @@ export class Minecraft {
                     resolvedTexture =
                         headTexturePaths[blockEntityInfo.kind] ??
                         `entity/${blockEntityInfo.kind}/${blockEntityInfo.kind}`
+                } else if (
+                    blockEntityInfo.blockEntityType === 'minecraft:conduit'
+                ) {
+                    resolvedTexture = 'entity/conduit/base'
                 }
 
                 // Create the BlockModel with all required information

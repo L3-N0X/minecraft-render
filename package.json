@@ -9,7 +9,8 @@
         "build": "tsc",
         "test": "nole ./src/**/*.test.ts",
         "prepare": "npm run build",
-        "format": "prettier --write ."
+        "format": "prettier --write .",
+        "export-default": "node bin/minecraft-render.js minecraft_26-1_7.jar output -w 128 --height 128 -d 12.5"
     },
     "bin": {
         "minecraft-render": "./bin/minecraft-render.js"
