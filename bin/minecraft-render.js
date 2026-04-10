@@ -45,6 +45,7 @@ program
         '-G, --render-no-gui',
         'render models even if they have no gui display defined'
     )
+    .option('--no-shadow', 'use no shading when rendering items')
     .option('-j, --json', 'output blocks.json and items.json manifest files')
     .version(
         JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url)))
@@ -70,6 +71,7 @@ async function Main() {
         useEmissive: options.emissive,
         disableShade: !options.shade,
         renderNoGui: options.renderNoGui,
+        noShadow: options.shadow === false,
     }
 
     const itemsFolder = path.join(folder, 'items')

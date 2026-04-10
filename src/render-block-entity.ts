@@ -543,9 +543,9 @@ export async function renderBlockEntity(
         camera.updateMatrix()
         camera.updateProjectionMatrix()
         if (isBanner) {
-            updateLightRig(camera, 'banner_front')
+            updateLightRig(camera, 'banner_front', options.noShadow)
         } else {
-            updateLightRig(camera, block.gui_light || 'side')
+            updateLightRig(camera, (block.gui_light || 'side') as any, options.noShadow)
         }
 
         // --- DEBUG LOGS FOR CLIPPING ---

@@ -156,6 +156,7 @@ export interface RendererOptions {
     useEmissive?: boolean
     disableShade?: boolean
     renderNoGui?: boolean
+    noShadow?: boolean
 }
 
 /**

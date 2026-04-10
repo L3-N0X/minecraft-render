@@ -43,7 +43,8 @@ const DEFAULT_ITEM_GUI: Transform = {
 
 export function updateLightRig(
     camera: THREE.Camera,
-    guiLight: 'side' | 'front' | 'banner_front'
+    guiLight: 'side' | 'front' | 'banner_front',
+    noShadow: boolean = false
 ) {
     const rig = camera.children.find((c) => c.name === 'light_rig')
     if (!rig) return
@@ -58,10 +59,26 @@ export function updateLightRig(
         (c) => c.name === 'right_light'
     ) as THREE.DirectionalLight
 
-    const topIntensity = 0.65
-    const leftIntensity = 0.35
-    const rightIntensity = 0.0
+    const topIntensity = noShadow ? 0.0 : 0.65
+    const leftIntensity = noShadow ? 0.0 : 0.35
+    const rightIntensity = noShadow ? 0.0 : 0.0
     const D = 10
+
+    if (noShadow) {
+        if (top) {
+            top.position.set(0, 1, 0).normalize().multiplyScalar(D)
+            top.intensity = topIntensity
+        }
+        if (left) {
+            left.position.set(-1, 0, 0).normalize().multiplyScalar(D)
+            left.intensity = leftIntensity
+        }
+        if (right) {
+            right.position.set(1, 1, 3).normalize().multiplyScalar(D)
+            right.intensity = rightIntensity
+        }
+        return
+    }
 
     if (guiLight === 'front') {
         if (top) {
@@ -108,6 +125,7 @@ export async function prepareRenderer({
     plane = 0,
     animation = true,
     renderNoGui = false,
+    noShadow = false,
 }: RendererOptions): Promise<Renderer> {
     const scene = new THREE.Scene()
     const context = gl(width, height)
@@ -148,25 +166,25 @@ export async function prepareRenderer({
     rig.name = 'light_rig'
     camera.add(rig)
 
-    const top = new THREE.DirectionalLight(0xffffff, 0.6)
+    const top = new THREE.DirectionalLight(0xffffff, noShadow ? 0.6 : 0.6)
     top.name = 'top_light'
     rig.add(top)
     rig.add(top.target)
 
-    const left = new THREE.DirectionalLight(0xffffff, 0.55)
+    const left = new THREE.DirectionalLight(0xffffff, noShadow ? 0.6 : 0.55)
     left.name = 'left_light'
     rig.add(left)
     rig.add(left.target)
 
-    const right = new THREE.DirectionalLight(0xffffff, 0.2)
+    const right = new THREE.DirectionalLight(0xffffff, noShadow ? 0.6 : 0.2)
     right.name = 'right_light'
     rig.add(right)
     rig.add(right.target)
 
-    const amb = new THREE.AmbientLight(0xffffff, 0.4)
+    const amb = new THREE.AmbientLight(0xffffff, noShadow ? 1.0 : 0.4)
     rig.add(amb)
 
-    updateLightRig(camera, 'side')
+    updateLightRig(camera, 'side', noShadow)
 
     Logger.trace(() => `Light added to scene`)
 
@@ -214,7 +232,15 @@ export async function prepareRenderer({
         textureCache: {},
         animatedCache: {},
         canvasContext: canvas.getContext('2d'),
-        options: { width, height, distance, plane, animation, renderNoGui },
+        options: {
+            width,
+            height,
+            distance,
+            plane,
+            animation,
+            renderNoGui,
+            noShadow,
+        },
     }
 }
 
@@ -483,7 +509,7 @@ export async function render(
         camera.updateProjectionMatrix()
 
         // We look for the rig inside the camera (since we attached it in prepareRenderer)
-        updateLightRig(camera, block.gui_light as any)
+        updateLightRig(camera, block.gui_light as any, options.noShadow)
 
         Logger.trace(
             () => `Camera position set ${camera.position.toArray().join(',')}`
